@@ -34,6 +34,8 @@ export function resolveTheme(mode: ThemeMode): ResolvedTheme {
 export function applyThemeToDocument(resolved: ResolvedTheme): void {
   const root = document.documentElement;
   root.classList.toggle("dark", resolved === "dark");
+  root.classList.toggle("light", resolved === "light");
+  root.dataset.theme = resolved;
   root.style.colorScheme = resolved;
 }
 

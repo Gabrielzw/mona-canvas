@@ -1,9 +1,11 @@
 import { motion } from "framer-motion";
-import { FolderKanban, Settings, Workflow } from "lucide-react";
+import { ChevronDown, FolderKanban, Settings, Workflow } from "lucide-react";
 import { ThemeToggle } from "@/components/common/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
 import { SPRING_LAYOUT } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { useCanvasStore } from "@/stores/canvas";
+import { useProjectStore } from "@/stores/project";
 import { useSettingsStore } from "@/stores/settings";
 import type { AppView } from "@/types/system";
 
@@ -13,16 +15,23 @@ const NAV_ITEMS: { id: AppView; label: string; icon: typeof Workflow }[] = [
   { id: "settings", label: "设置", icon: Settings },
 ];
 
-export function TopBar({ isDesktop }: { isDesktop: boolean }) {
+export function TopBar({
+  isDesktop,
+  onSwitchView,
+}: {
+  isDesktop: boolean;
+  onSwitchView: (view: AppView) => void;
+}) {
   const activeView = useSettingsStore((s) => s.activeView);
-  const setActiveView = useSettingsStore((s) => s.setActiveView);
+  const activeProjectName = useProjectStore((s) => s.activeProjectName);
+  const saveStatus = useCanvasStore((s) => s.saveStatus);
 
   return (
     <header className="surface-glass relative z-20 flex h-12 shrink-0 items-center justify-between border-x-0 border-t-0 px-4">
-      <div className="flex items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
         <div
           aria-hidden="true"
-          className="flex size-7 items-center justify-center rounded-lg border border-border-strong bg-card text-foreground"
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-card text-foreground"
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
             <rect
@@ -46,20 +55,45 @@ export function TopBar({ isDesktop }: { isDesktop: boolean }) {
             />
           </svg>
         </div>
-        <span className="font-display text-sm font-semibold tracking-tight text-foreground">
+        <span className="shrink-0 font-display text-sm font-semibold tracking-tight text-foreground">
           Mona Canvas
         </span>
         <Badge
           variant="outline"
-          className="rounded-full border-border-strong px-2 py-0 font-mono text-[10px] font-medium tracking-wider text-muted-foreground"
+          className="hidden shrink-0 rounded-full border-border-strong px-2 py-0 font-mono text-[10px] font-medium tracking-wider text-muted-foreground sm:inline-flex"
         >
           LOCAL
         </Badge>
+
+        {activeProjectName && (
+          <>
+            <div className="h-4 w-px shrink-0 bg-border-strong" />
+            <button
+              type="button"
+              onClick={() => onSwitchView(activeView === "canvas" ? "projects" : "canvas")}
+              title={activeView === "canvas" ? "返回项目列表" : "回到当前画布"}
+              className="flex max-w-[200px] items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-accent"
+            >
+              <span
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  saveStatus === "error"
+                    ? "bg-destructive"
+                    : saveStatus === "dirty" || saveStatus === "saving"
+                      ? "bg-warning"
+                      : "bg-success",
+                )}
+              />
+              <span className="truncate">{activeProjectName}</span>
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            </button>
+          </>
+        )}
       </div>
 
       <nav
         aria-label="主导航"
-        className="flex items-center gap-1 rounded-full border border-border-strong bg-muted/60 p-0.5"
+        className="flex shrink-0 items-center gap-1 rounded-full border border-border-strong bg-muted/60 p-0.5"
       >
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const isActive = activeView === id;
@@ -67,7 +101,7 @@ export function TopBar({ isDesktop }: { isDesktop: boolean }) {
             <button
               key={id}
               type="button"
-              onClick={() => setActiveView(id)}
+              onClick={() => onSwitchView(id)}
               className={cn(
                 "relative flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-medium transition-colors",
                 isActive
@@ -89,10 +123,10 @@ export function TopBar({ isDesktop }: { isDesktop: boolean }) {
         })}
       </nav>
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <Badge
           variant="secondary"
-          className="hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground sm:inline-flex"
+          className="hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground md:inline-flex"
         >
           <span
             className={cn(

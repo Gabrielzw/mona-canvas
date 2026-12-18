@@ -1,0 +1,110 @@
+import type { Edge, Node, Viewport } from "@xyflow/react";
+
+export type PortType = "text" | "image" | "video" | "audio" | "any";
+
+export type MonaNodeType = "text" | "imageInput" | "videoInput" | "note" | "group";
+
+export interface PortDef {
+  id: string;
+  label: string;
+  type: PortType;
+  direction: "input" | "output";
+}
+
+export interface TextNodeData extends Record<string, unknown> {
+  title: string;
+  text: string;
+}
+
+export interface ImageInputNodeData extends Record<string, unknown> {
+  title: string;
+  assetId?: string;
+  fileName?: string;
+  filePath?: string;
+  thumbPath?: string;
+  width?: number;
+  height?: number;
+  sizeBytes?: number;
+}
+
+export interface VideoInputNodeData extends Record<string, unknown> {
+  title: string;
+  assetId?: string;
+  fileName?: string;
+  filePath?: string;
+  thumbPath?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  sizeBytes?: number;
+}
+
+export interface NoteNodeData extends Record<string, unknown> {
+  title: string;
+  text: string;
+}
+
+export interface GroupNodeData extends Record<string, unknown> {
+  title: string;
+}
+
+export type MonaNodeData =
+  | TextNodeData
+  | ImageInputNodeData
+  | VideoInputNodeData
+  | NoteNodeData
+  | GroupNodeData;
+
+export type MonaNode =
+  | Node<TextNodeData, "text">
+  | Node<ImageInputNodeData, "imageInput">
+  | Node<VideoInputNodeData, "videoInput">
+  | Node<NoteNodeData, "note">
+  | Node<GroupNodeData, "group">;
+
+export interface MonaEdgeData extends Record<string, unknown> {
+  portType?: PortType;
+}
+
+export type MonaEdge = Edge<MonaEdgeData>;
+
+export interface CanvasDocument {
+  schema_version: number;
+  nodes: MonaNode[];
+  edges: MonaEdge[];
+}
+
+export type CanvasViewport = Viewport;
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  coverPath: string | null;
+  nodeCount: number;
+  edgeCount: number;
+  schemaVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectDetail {
+  id: string;
+  name: string;
+  coverPath: string | null;
+  canvasJson: string;
+  viewportJson: string;
+  schemaVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ImportedMedia {
+  assetId: string;
+  kind: "image" | "video";
+  name: string;
+  filePath: string;
+  thumbPath: string | null;
+  width: number | null;
+  height: number | null;
+  sizeBytes: number;
+}

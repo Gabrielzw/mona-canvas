@@ -6,6 +6,7 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/plus-jakarta-sans/500.css";
 import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
+import "@xyflow/react/dist/style.css";
 import "@/styles/theme.css";
 
 import { StrictMode } from "react";

@@ -14,6 +14,8 @@ pub enum AppError {
     Db(#[from] rusqlite::Error),
     #[error("Invalid configuration: {0}")]
     InvalidConfig(String),
+    #[error("Not found: {0}")]
+    NotFound(String),
     #[error("Internal error: {0}")]
     Internal(String),
 }
@@ -160,7 +162,7 @@ pub fn resolve_data_paths() -> AppResult<DataPaths> {
 }
 
 #[cfg(windows)]
-fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
     if let Some(stripped) = s.strip_prefix(r"\\?\") {
         PathBuf::from(stripped)
@@ -170,8 +172,45 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
+}
+
+impl DataPaths {
+    pub fn project_root(&self, project_id: &str) -> AppResult<PathBuf> {
+        if project_id.is_empty()
+            || project_id.contains('/')
+            || project_id.contains('\\')
+            || project_id.contains("..")
+        {
+            return Err(AppError::InvalidConfig("invalid project id".into()));
+        }
+        Ok(self.projects_dir.join(project_id))
+    }
+
+    pub fn ensure_project_dirs(&self, project_id: &str) -> AppResult<ProjectDirs> {
+        let root = self.project_root(project_id)?;
+        let inputs = root.join("inputs");
+        let outputs = root.join("outputs");
+        let thumbnails = root.join("thumbnails");
+        for dir in [&root, &inputs, &outputs, &thumbnails] {
+            fs::create_dir_all(dir)?;
+        }
+        Ok(ProjectDirs {
+            root,
+            inputs,
+            outputs,
+            thumbnails,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectDirs {
+    pub root: PathBuf,
+    pub inputs: PathBuf,
+    pub outputs: PathBuf,
+    pub thumbnails: PathBuf,
 }
 
 #[cfg(test)]

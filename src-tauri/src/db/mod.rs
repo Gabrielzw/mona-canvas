@@ -1,3 +1,5 @@
+pub mod projects;
+
 use crate::config::{AppResult, AppSettings, ThemeMode};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -112,7 +114,7 @@ pub struct DbStatus {
 }
 
 pub struct Database {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 impl Database {

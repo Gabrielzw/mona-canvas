@@ -1,82 +1,246 @@
-import { ArrowLeft, Hand, MousePointer2, Plus, Workflow } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import {
+  Background,
+  BackgroundVariant,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  SelectionMode,
+  type Connection,
+  type Edge,
+} from "@xyflow/react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowLeft, FolderPlus, Loader2, Workflow } from "lucide-react";
+import { useCallback } from "react";
+import { CanvasDock } from "@/components/canvas/CanvasDock";
+import { CanvasTopReadout } from "@/components/canvas/CanvasTopReadout";
+import { DropOverlay } from "@/components/canvas/DropOverlay";
+import { edgeTypes } from "@/components/canvas/TypedEdge";
+import { nodeTypes } from "@/components/nodes";
 import { Button } from "@/components/ui/button";
+import { useCanvasFileDrop } from "@/hooks/useCanvasFileDrop";
+import { useCanvasShortcuts } from "@/hooks/useCanvasShortcuts";
+import { TRANSITION_PANEL } from "@/lib/motion";
+import { validateConnection } from "@/lib/ports";
+import { useCanvasStore } from "@/stores/canvas";
 import { useSettingsStore } from "@/stores/settings";
+import type { MonaNode } from "@/types/canvas";
 
-const PORT_LEGEND = [
-  { label: "text", colorClass: "bg-port-text" },
-  { label: "image", colorClass: "bg-port-image" },
-  { label: "video", colorClass: "bg-port-video" },
-  { label: "audio", colorClass: "bg-port-audio" },
-];
+interface CanvasPageProps {
+  loadingProject: boolean;
+  loadError: string | null;
+  onQuickCreateProject: () => void;
+}
 
-export function CanvasPage() {
-  const setActiveView = useSettingsStore((s) => s.setActiveView);
+function CanvasWorkspace() {
+  const projectId = useCanvasStore((s) => s.projectId);
+  const nodes = useCanvasStore((s) => s.nodes);
+  const edges = useCanvasStore((s) => s.edges);
+  const viewport = useCanvasStore((s) => s.viewport);
+  const interactionMode = useCanvasStore((s) => s.interactionMode);
+  const showMinimap = useCanvasStore((s) => s.showMinimap);
+  const toast = useCanvasStore((s) => s.toast);
+  const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+
+  const onNodesChange = useCanvasStore((s) => s.onNodesChange);
+  const onEdgesChange = useCanvasStore((s) => s.onEdgesChange);
+  const onNodeDragStart = useCanvasStore((s) => s.onNodeDragStart);
+  const onNodeDragStop = useCanvasStore((s) => s.onNodeDragStop);
+  const onConnect = useCanvasStore((s) => s.onConnect);
+  const setViewport = useCanvasStore((s) => s.setViewport);
+
+  useCanvasShortcuts();
+  const { isDraggingFiles } = useCanvasFileDrop();
+
+  const isValidConnection = useCallback((connection: Connection | Edge) => {
+    const currentNodes = useCanvasStore.getState().nodes;
+    return validateConnection(
+      currentNodes,
+      connection.source,
+      connection.sourceHandle,
+      connection.target,
+      connection.targetHandle,
+    ).valid;
+  }, []);
+
+  const minimapNodeColor = useCallback((node: MonaNode) => {
+    if (node.type === "note") return "var(--note-border)";
+    if (node.type === "group") return "var(--group-border)";
+    if (node.type === "imageInput") return "var(--port-image)";
+    if (node.type === "videoInput") return "var(--port-video)";
+    return "var(--muted-foreground)";
+  }, []);
+
+  if (!projectId) return null;
 
   return (
-    <div className="canvas-dot-grid relative flex h-full w-full items-center justify-center overflow-hidden">
-      {/* Top-left floating readout (glass strictly on fixed chrome) */}
-      <div className="surface-glass absolute top-4 left-4 flex flex-wrap items-center gap-3 rounded-full px-3.5 py-1.5 text-xs text-muted-foreground">
-        <span className="font-mono font-medium tabular-nums text-foreground">
-          0 节点 · 0 连线
-        </span>
-        <span className="font-mono text-[11px] opacity-70">schema v1</span>
-        <div className="h-3 w-px bg-border-strong" />
-        <div className="flex items-center gap-2.5">
-          {PORT_LEGEND.map((port) => (
-            <span key={port.label} className="inline-flex items-center gap-1 font-mono text-[11px]">
-              <span className={`size-1.5 rounded-full ${port.colorClass}`} />
-              {port.label}
-            </span>
-          ))}
-        </div>
-      </div>
+    <div className="relative h-full w-full overflow-hidden">
+      <ReactFlow
+        key={projectId}
+        className={resolvedTheme}
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        defaultViewport={viewport}
+        defaultEdgeOptions={{ type: "typed" }}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDragStop={onNodeDragStop}
+        onConnect={onConnect}
+        isValidConnection={isValidConnection}
+        connectionRadius={28}
+        onMoveEnd={(_event, vp) => setViewport(vp, true)}
+        panOnDrag={interactionMode === "pan" ? true : [1, 2]}
+        selectionOnDrag={interactionMode === "select"}
+        selectionMode={SelectionMode.Partial}
+        deleteKeyCode={null}
+        minZoom={0.2}
+        maxZoom={2.5}
+        fitView={false}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={24}
+          size={1.25}
+          color="var(--grid-dot)"
+        />
+        {showMinimap && (
+          <MiniMap
+            pannable
+            zoomable
+            position="bottom-right"
+            nodeColor={minimapNodeColor}
+            bgColor="transparent"
+            maskColor="var(--minimap-mask)"
+            maskStrokeColor="var(--border-strong)"
+            style={{ width: 176, height: 112, marginBottom: 16, marginRight: 16 }}
+          />
+        )}
+      </ReactFlow>
 
-      {/* Empty canvas placeholder */}
-      <div className="flex max-w-md flex-col items-center gap-4 rounded-3xl border border-border-strong bg-card p-8 text-center">
-        <div className="flex size-12 items-center justify-center rounded-2xl border border-border-strong bg-muted text-foreground">
-          <Workflow className="size-5" />
-        </div>
-        <div className="space-y-1.5">
-          <Badge variant="outline" className="rounded-full font-mono text-[10px]">
-            PHASE 1
-          </Badge>
-          <h2 className="font-display text-lg font-semibold text-foreground">
-            无限画布工作区已就位
-          </h2>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            当前为 Phase 0 基础布局占位。下一步将在 Phase 1 接入{" "}
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
-              @xyflow/react
-            </code>
-            ，实现平移缩放、小地图、强类型端口连线、基础节点、本地拖拽导入与 Undo/Redo。
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="rounded-full"
-          onClick={() => setActiveView("projects")}
-        >
-          <ArrowLeft className="size-3.5" />
-          返回项目页
-        </Button>
-      </div>
+      <CanvasTopReadout />
 
-      {/* Bottom floating dock preview */}
-      <div className="surface-glass absolute bottom-5 flex items-center gap-1 rounded-full px-2 py-1.5">
-        <Button variant="secondary" size="icon-sm" className="rounded-full" disabled aria-label="选择工具">
-          <MousePointer2 className="size-3.5" />
-        </Button>
-        <Button variant="ghost" size="icon-sm" className="rounded-full" disabled aria-label="抓手平移">
-          <Hand className="size-3.5" />
-        </Button>
-        <div className="mx-1 h-4 w-px bg-border-strong" />
-        <Button variant="default" size="sm" className="rounded-full px-3 text-xs" disabled>
-          <Plus className="size-3.5" />
-          添加节点
-        </Button>
-      </div>
+      {/* Transient floating feedback toast */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={TRANSITION_PANEL}
+            className="surface-glass pointer-events-none absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-full px-3.5 py-1 text-xs font-medium text-foreground"
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Subtle empty hint when canvas has no nodes */}
+      {nodes.length === 0 && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="flex max-w-sm flex-col items-center gap-2 rounded-3xl border border-dashed border-border-strong bg-card/70 px-6 py-5 text-center">
+            <Workflow className="size-5 text-muted-foreground" />
+            <div className="font-display text-sm font-semibold text-foreground">
+              画布为空
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              点击底部「+ 节点」添加文本、图片、视频、便签或分组框，或直接从资源管理器拖入本地图片与视频。
+            </p>
+          </div>
+        </div>
+      )}
+
+      <CanvasDock />
+      <DropOverlay visible={isDraggingFiles} />
     </div>
+  );
+}
+
+export function CanvasPage({
+  loadingProject,
+  loadError,
+  onQuickCreateProject,
+}: CanvasPageProps) {
+  const projectId = useCanvasStore((s) => s.projectId);
+  const setActiveView = useSettingsStore((s) => s.setActiveView);
+
+  if (loadingProject) {
+    return (
+      <div className="canvas-dot-grid flex h-full w-full items-center justify-center">
+        <div className="surface-glass flex items-center gap-2.5 rounded-full px-4 py-2 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin text-foreground" />
+          <span>正在加载项目画布...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="canvas-dot-grid flex h-full w-full items-center justify-center p-6">
+        <div className="flex max-w-md flex-col items-center gap-3 rounded-3xl border border-destructive/40 bg-card p-7 text-center">
+          <div className="font-display text-base font-semibold text-foreground">
+            打开项目失败
+          </div>
+          <p className="text-xs text-destructive">{loadError}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-full"
+            onClick={() => setActiveView("projects")}
+          >
+            <ArrowLeft className="size-3.5" />
+            返回项目列表
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!projectId) {
+    return (
+      <div className="canvas-dot-grid flex h-full w-full items-center justify-center p-6">
+        <div className="flex max-w-md flex-col items-center gap-4 rounded-3xl border border-border-strong bg-card p-8 text-center">
+          <div className="flex size-12 items-center justify-center rounded-2xl border border-border-strong bg-muted text-foreground">
+            <Workflow className="size-5" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-lg font-semibold text-foreground">
+              尚未打开项目
+            </h2>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              先从项目工作台打开已有项目，或直接新建一个本地画布项目开始创作。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              className="rounded-full"
+              onClick={onQuickCreateProject}
+            >
+              <FolderPlus className="size-3.5" />
+              新建项目
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-full"
+              onClick={() => setActiveView("projects")}
+            >
+              <ArrowLeft className="size-3.5" />
+              项目列表
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <ReactFlowProvider>
+      <CanvasWorkspace />
+    </ReactFlowProvider>
   );
 }

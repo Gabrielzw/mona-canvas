@@ -114,18 +114,32 @@
   --neon: oklch(80% 0.22 145);
   --success: oklch(62% 0.17 152);
   --warning: oklch(72% 0.17 70);
-  --glass-bg: oklch(99% 0 0 / 0.68);
-  --glass-border: oklch(15% 0 0 / 0.08);
-  --glass-strong-bg: rgb(255 255 255 / 0.82);
-  --glass-thin-bg: rgb(255 255 255 / 0.5);
+  --glass-bg: rgba(255, 255, 255, 0.82);
+  --glass-border: oklch(15% 0 0 / 0.1);
+  --glass-strong-bg: rgb(255 255 255 / 0.9);
+  --glass-thin-bg: rgb(255 255 255 / 0.65);
 
   /* Canvas surface */
   --canvas-bg: #f3f3f4;
-  --grid-dot: rgba(20, 20, 22, 0.14);
+  --card-subtle: #f5f5f6;
+  --grid-dot: rgba(20, 20, 22, 0.16);
+  --shadow-node: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.09);
+  --shadow-node-selected: 0 0 0 1.5px #171717, 0 16px 36px -14px rgba(0, 0, 0, 0.18);
+  --shadow-float: 0 8px 28px -8px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --minimap-mask: rgba(23, 23, 23, 0.08);
+  --group-bg: rgba(23, 23, 23, 0.025);
+  --group-border: rgba(23, 23, 23, 0.14);
+  --note-bg: #f6f4ec;
+  --note-border: rgba(161, 130, 62, 0.24);
+  --note-text: #594b26;
   --port-text: #71717a;
   --port-image: #0284c7;
   --port-video: #7c3aed;
   --port-audio: #d97706;
+  --edge-default: rgba(23, 23, 23, 0.28);
+  --edge-image: rgba(2, 132, 199, 0.58);
+  --edge-video: rgba(124, 58, 237, 0.58);
+  --edge-audio: rgba(217, 119, 6, 0.58);
 }
 
 .dark {
@@ -162,11 +176,25 @@
 
   /* Canvas surface */
   --canvas-bg: #101011;
+  --card-subtle: #161618;
   --grid-dot: rgba(255, 255, 255, 0.095);
+  --shadow-node: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px -16px rgba(0, 0, 0, 0.65);
+  --shadow-node-selected: 0 0 0 1.5px rgba(245, 245, 245, 0.85), 0 20px 44px -16px rgba(0, 0, 0, 0.82);
+  --shadow-float: 0 1px 0 0 rgb(255 255 255 / 0.06) inset, 0 24px 60px -24px rgb(0 0 0 / 0.55);
+  --minimap-mask: rgba(0, 0, 0, 0.34);
+  --group-bg: rgba(255, 255, 255, 0.025);
+  --group-border: rgba(255, 255, 255, 0.12);
+  --note-bg: #201d16;
+  --note-border: rgba(245, 198, 92, 0.2);
+  --note-text: #dfd2b0;
   --port-text: #a1a1aa;
   --port-image: #38bdf8;
   --port-video: #a78bfa;
   --port-audio: #fbbf24;
+  --edge-default: rgba(255, 255, 255, 0.28);
+  --edge-image: rgba(56, 189, 248, 0.62);
+  --edge-video: rgba(167, 139, 250, 0.64);
+  --edge-audio: rgba(251, 191, 36, 0.62);
 }
 
 @layer base {
@@ -219,7 +247,7 @@
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   border: 1px solid var(--glass-border);
-  box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.06) inset, 0 24px 60px -24px rgb(0 0 0 / 0.45);
+  box-shadow: var(--shadow-float);
 }
 
 @utility glass {
@@ -289,4 +317,79 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
   html[data-theme-vt="circle"]::view-transition-new(root) {
     animation: none;
   }
+}
+
+/* React Flow overrides — keep nodes flat/solid (no backdrop-blur on nodes) */
+.react-flow {
+  --xy-background-color: var(--canvas-bg);
+  --xy-background-pattern-dots-color: var(--grid-dot);
+  --xy-minimap-background-color: var(--glass-bg);
+  --xy-minimap-mask-background-color: var(--minimap-mask);
+  --xy-minimap-mask-stroke-color: var(--border-strong);
+  --xy-connectionline-stroke-default: var(--muted-foreground);
+  background-color: var(--canvas-bg);
+}
+
+.react-flow__background {
+  background-color: var(--canvas-bg) !important;
+}
+
+.react-flow__node {
+  box-shadow: none !important;
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+}
+
+.react-flow__handle {
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 9999px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: crosshair;
+  transition: opacity 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+
+.react-flow__handle-left {
+  left: -21px !important;
+}
+
+.react-flow__handle-right {
+  right: -21px !important;
+}
+
+.react-flow__selection {
+  background: var(--accent) !important;
+  border: 1px solid var(--ring) !important;
+  border-radius: 6px;
+}
+
+.react-flow__minimap {
+  background: var(--glass-bg) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 16px !important;
+  overflow: hidden;
+  box-shadow: var(--shadow-float);
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+.react-flow__resize-control.handle {
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 9999px !important;
+  border: 1.5px solid var(--background) !important;
+  background: var(--primary) !important;
+}
+
+.react-flow__resize-control.line {
+  border-color: transparent !important;
 }

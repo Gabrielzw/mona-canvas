@@ -1,0 +1,115 @@
+import { useReactFlow } from "@xyflow/react";
+import { useEffect, useRef } from "react";
+import { useCanvasStore, type InteractionMode } from "@/stores/canvas";
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+export function useCanvasShortcuts() {
+  const { fitView } = useReactFlow();
+  const prevModeBeforeSpace = useRef<InteractionMode | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      // Always allow Ctrl+S to flush save immediately.
+      if (mod && key === "s") {
+        e.preventDefault();
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && isEditableElement(active)) {
+          active.blur();
+        }
+        void useCanvasStore.getState().saveNow();
+        return;
+      }
+
+      if (isEditableElement(e.target)) return;
+
+      const store = useCanvasStore.getState();
+
+      if (mod && key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        store.undo();
+        return;
+      }
+      if ((mod && key === "y") || (mod && key === "z" && e.shiftKey)) {
+        e.preventDefault();
+        store.redo();
+        return;
+      }
+      if (mod && key === "c") {
+        e.preventDefault();
+        store.copySelected();
+        return;
+      }
+      if (mod && key === "v") {
+        e.preventDefault();
+        store.pasteClipboard();
+        return;
+      }
+      if (mod && key === "d") {
+        e.preventDefault();
+        store.duplicateSelected();
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        store.deleteSelected();
+        return;
+      }
+      if (!mod && key === "v") {
+        store.setInteractionMode("select");
+        return;
+      }
+      if (!mod && key === "h") {
+        store.setInteractionMode("pan");
+        return;
+      }
+      if (e.shiftKey && key === "f") {
+        e.preventDefault();
+        void fitView({ padding: 0.2, duration: 220 });
+        return;
+      }
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        if (prevModeBeforeSpace.current === null) {
+          prevModeBeforeSpace.current = store.interactionMode;
+          store.setInteractionMode("pan");
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space" && prevModeBeforeSpace.current !== null) {
+        useCanvasStore.getState().setInteractionMode(prevModeBeforeSpace.current);
+        prevModeBeforeSpace.current = null;
+      }
+    };
+
+    const onBlur = () => {
+      if (prevModeBeforeSpace.current !== null) {
+        useCanvasStore.getState().setInteractionMode(prevModeBeforeSpace.current);
+        prevModeBeforeSpace.current = null;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [fitView]);
+}

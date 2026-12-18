@@ -6,6 +6,10 @@ pub mod media;
 pub mod providers;
 pub mod security;
 
+use crate::commands::projects::{
+    create_project, delete_project, duplicate_project, get_project, import_project_media,
+    list_projects, open_project_folder, rename_project, save_asset_thumbnail, save_project_canvas,
+};
 use crate::commands::system::{
     ensure_probe_file, get_settings, get_system_info, update_settings, write_probe_log,
 };
@@ -38,6 +42,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(log_plugin)
+        .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             if data_paths.is_fallback {
                 log::warn!(
@@ -71,7 +76,17 @@ pub fn run() {
             get_system_info,
             get_settings,
             update_settings,
-            write_probe_log
+            write_probe_log,
+            list_projects,
+            get_project,
+            create_project,
+            rename_project,
+            duplicate_project,
+            delete_project,
+            save_project_canvas,
+            import_project_media,
+            save_asset_thumbnail,
+            open_project_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mona Canvas");
