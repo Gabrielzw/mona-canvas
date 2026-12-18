@@ -1,0 +1,228 @@
+use crate::config::{AppResult, AppSettings, ThemeMode};
+use chrono::Utc;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::path::Path;
+use std::sync::Mutex;
+
+pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+
+const MIGRATION_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    cover_path TEXT,
+    canvas_json TEXT NOT NULL DEFAULT '{"schema_version":1,"nodes":[],"edges":[]}',
+    viewport_json TEXT NOT NULL DEFAULT '{"x":0,"y":0,"zoom":1}',
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assets (
+    id TEXT PRIMARY KEY NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ('global', 'project')),
+    project_id TEXT,
+    type TEXT NOT NULL CHECK (type IN ('image', 'video', 'audio')),
+    file_path TEXT NOT NULL,
+    thumb_path TEXT,
+    name TEXT NOT NULL,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY NOT NULL,
+    project_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    task_type TEXT NOT NULL,
+    external_task_id TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'submitting', 'polling', 'downloading', 'succeeded', 'failed', 'cancelled')),
+    progress REAL NOT NULL DEFAULT 0.0,
+    error_msg TEXT,
+    input_json TEXT NOT NULL DEFAULT '{}',
+    output_path TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS node_outputs (
+    id TEXT PRIMARY KEY NOT NULL,
+    project_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    task_id TEXT,
+    type TEXT NOT NULL,
+    file_path TEXT,
+    thumb_path TEXT,
+    prompt_snapshot TEXT,
+    params_json TEXT NOT NULL DEFAULT '{}',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
+);
+
+-- API keys MUST be stored in Windows Credential Manager (keyring);
+-- this table stores only non-secret configuration and keyring reference keys.
+CREATE TABLE IF NOT EXISTS provider_configs (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('llm', 'image', 'video')),
+    adapter_type TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    default_model TEXT,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS templates (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    graph_json TEXT NOT NULL,
+    cover_path TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_assets_scope_project ON assets(scope, project_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_project_status ON tasks(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_node_outputs_project_node ON node_outputs(project_id, node_id);
+"#;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbStatus {
+    pub schema_version: i32,
+    pub sqlite_version: String,
+    pub tables: Vec<String>,
+    pub project_count: i64,
+}
+
+pub struct Database {
+    conn: Mutex<Connection>,
+}
+
+impl Database {
+    pub fn open(path: &Path) -> AppResult<Self> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.migrate()?;
+        Ok(db)
+    }
+
+    fn migrate(&self) -> AppResult<()> {
+        let mut conn = self.conn.lock().expect("database mutex poisoned");
+        let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+
+        if version < 1 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(MIGRATION_V1)?;
+            tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+            tx.commit()?;
+        }
+
+        Ok(())
+    }
+
+    pub fn status(&self) -> AppResult<DbStatus> {
+        let conn = self.conn.lock().expect("database mutex poisoned");
+        let schema_version: i32 =
+            conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let sqlite_version: String =
+            conn.query_row("SELECT sqlite_version()", [], |row| row.get(0))?;
+
+        let mut stmt = conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )?;
+        let tables = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let project_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))?;
+
+        Ok(DbStatus {
+            schema_version,
+            sqlite_version,
+            tables,
+            project_count,
+        })
+    }
+
+    pub fn get_settings(&self) -> AppResult<AppSettings> {
+        let conn = self.conn.lock().expect("database mutex poisoned");
+        let theme_raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'theme'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let theme = theme_raw
+            .as_deref()
+            .and_then(ThemeMode::from_str)
+            .unwrap_or_default();
+
+        Ok(AppSettings { theme })
+    }
+
+    pub fn save_settings(&self, settings: &AppSettings) -> AppResult<()> {
+        let conn = self.conn.lock().expect("database mutex poisoned");
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params!["theme", settings.theme.as_str(), now],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initializes_schema_and_persists_settings() {
+        let conn = Connection::open_in_memory().unwrap();
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
+        db.migrate().unwrap();
+
+        let status = db.status().unwrap();
+        assert_eq!(status.schema_version, CURRENT_SCHEMA_VERSION);
+        assert!(status.tables.contains(&"projects".to_string()));
+        assert!(status.tables.contains(&"app_settings".to_string()));
+        assert!(status.tables.contains(&"provider_configs".to_string()));
+
+        // Default theme must be dark per project plan.
+        assert_eq!(db.get_settings().unwrap().theme, ThemeMode::Dark);
+
+        db.save_settings(&AppSettings {
+            theme: ThemeMode::Light,
+        })
+        .unwrap();
+        assert_eq!(db.get_settings().unwrap().theme, ThemeMode::Light);
+    }
+}

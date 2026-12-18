@@ -1,0 +1,78 @@
+pub mod commands;
+pub mod config;
+pub mod db;
+pub mod engine;
+pub mod media;
+pub mod providers;
+pub mod security;
+
+use crate::commands::system::{
+    ensure_probe_file, get_settings, get_system_info, update_settings, write_probe_log,
+};
+use crate::config::{resolve_data_paths, DataPaths};
+use crate::db::Database;
+use tauri::Manager;
+use tauri_plugin_log::{Target, TargetKind};
+
+pub struct AppState {
+    pub data_paths: DataPaths,
+    pub db: Database,
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let data_paths = resolve_data_paths().expect("failed to resolve writable data directory");
+    let logs_dir = data_paths.logs_dir.clone();
+
+    let log_plugin = tauri_plugin_log::Builder::new()
+        .level(log::LevelFilter::Info)
+        .targets([
+            Target::new(TargetKind::Stdout),
+            Target::new(TargetKind::Folder {
+                path: logs_dir,
+                file_name: Some("mona-canvas".into()),
+            }),
+            Target::new(TargetKind::Webview),
+        ])
+        .build();
+
+    tauri::Builder::default()
+        .plugin(log_plugin)
+        .setup(move |app| {
+            if data_paths.is_fallback {
+                log::warn!(
+                    "Preferred data dir '{}' is not writable ({}); using fallback '{}'",
+                    data_paths.preferred_root.display(),
+                    data_paths
+                        .fallback_reason
+                        .as_deref()
+                        .unwrap_or("unknown reason"),
+                    data_paths.data_root.display()
+                );
+            } else {
+                log::info!("Using data dir '{}'", data_paths.data_root.display());
+            }
+
+            let db = Database::open(&data_paths.db_path)?;
+            log::info!("SQLite initialized at '{}'", data_paths.db_path.display());
+
+            // Allow loading local files inside data_root via Tauri's asset:// protocol.
+            app.asset_protocol_scope()
+                .allow_directory(&data_paths.data_root, true)?;
+
+            if let Err(err) = ensure_probe_file(&data_paths.cache_dir) {
+                log::warn!("Failed to write asset protocol probe file: {err}");
+            }
+
+            app.manage(AppState { data_paths, db });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_system_info,
+            get_settings,
+            update_settings,
+            write_probe_log
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Mona Canvas");
+}
