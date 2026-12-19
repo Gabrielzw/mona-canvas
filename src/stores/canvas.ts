@@ -17,7 +17,7 @@ import {
 import { bounds, groupMembers } from "@/lib/canvas-geometry";
 import { aspectRatio, createNode, mediaWidth, numberTitle } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport } from "@/lib/ipc";
-import { arePortsCompatible, NODE_PORTS, validateConnection } from "@/lib/ports";
+import { arePortsCompatible, NODE_PORTS, planConnection } from "@/lib/ports";
 import { useProjectStore } from "@/stores/project";
 import type { MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail } from "@/types/canvas";
 
@@ -354,36 +354,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   onConnect: (connection) => {
     const { nodes, edges, past } = get();
-    const check = validateConnection(
-      nodes,
-      connection.source,
-      connection.sourceHandle,
-      connection.target,
-      connection.targetHandle,
-      edges,
-    );
+    const check = planConnection(nodes, edges, connection);
     if (!check.valid) {
       if (check.reason) get().showToast(check.reason);
       return;
     }
 
-    const duplicate = edges.some(
-      (e) =>
-        e.source === connection.source &&
-        e.target === connection.target &&
-        (e.sourceHandle ?? null) === (connection.sourceHandle ?? null) &&
-        (e.targetHandle ?? null) === (connection.targetHandle ?? null),
-    );
-    if (duplicate) return;
-
     const snap = cloneGraphSnapshot(nodes, edges);
     const nextEdges = addEdge<MonaEdge>(
       {
         ...connection,
+        targetHandle: check.targetHandle,
         type: "typed",
         data: { portType: check.portType },
       },
-      edges,
+      check.edges,
     );
     set({
       edges: nextEdges,
@@ -479,7 +464,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const snap = cloneGraphSnapshot(nodes, edges);
     const deselected = nodes.map((n) => (n.selected ? { ...n, selected: false } : n));
     const nextNodes: MonaNode[] = [...(attaching ? nodes : deselected), { ...newNode, selected: !attaching }];
-    const check = validateConnection(nextNodes, source, sourceHandle, target, targetHandle, edges);
+    const check = planConnection(nextNodes, edges, { source, sourceHandle, target, targetHandle });
     if (!check.valid) {
       if (check.reason) get().showToast(check.reason);
       return;
@@ -489,11 +474,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         source,
         sourceHandle,
         target,
-        targetHandle,
+        targetHandle: check.targetHandle,
         type: "typed",
-        data: { portType: anchorPort.type === "any" ? matchingPort.type : anchorPort.type },
+        data: { portType: check.portType },
       },
-      edges,
+      check.edges,
     );
 
     set({

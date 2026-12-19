@@ -5,7 +5,7 @@ import { createNode } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport, importProjectMedia, saveAssetThumbnail } from "@/lib/ipc";
 import { attachReference, flushCanvasWithImports, importMediaIntoExistingNode, importMediaIntoNewNodes } from "@/lib/import-media";
 import { queuePoster } from "@/lib/video-thumb";
-import { dropPort, referencePorts, validateConnection } from "@/lib/ports";
+import { connectionFromHandles, dropPort, planConnection, referencePorts, validateConnection, videoMode } from "@/lib/ports";
 import { instantiate, portableGraph } from "@/lib/templates";
 import { matchesAsset, type Asset } from "@/lib/library";
 import { useCanvasStore } from "@/stores/canvas";
@@ -79,6 +79,65 @@ it("routes shared handles by source type, leaving explicit frame ports and inval
   expect(dropPort(nodes, image.id, video.id, "last")).toBe("last");
   expect(dropPort(nodes, text.id, video.id, "in")).toBe("in");
   expect(dropPort(nodes, image.id, text.id, "in")).toBe("in");
+});
+
+it("previews either drag direction without edits, then switches frame inputs and audio in one undo step", () => {
+  const target = createNode("video", pos);
+  const first = createNode("imageInput", pos);
+  const last = createNode("frame", pos);
+  const audio = createNode("audioInput", pos);
+  load("A", [target, first, last, audio, text]);
+  const input = { nodeId: target.id, type: "target", id: "in" } as const;
+  const output = { nodeId: audio.id, type: "source", id: "out" } as const;
+  const link = connectionFromHandles(input, output)!;
+  expect(connectionFromHandles(output, input)).toEqual(link);
+  expect(connectionFromHandles(output, null)).toBeNull();
+  const connect = (source: MonaNode, targetHandle: string) => state().onConnect({
+    source: source.id, sourceHandle: "out", target: target.id, targetHandle,
+  });
+  connect(text, "in");
+  expect(videoMode(state().edges)).toBe("文生视频");
+  connect(first, "first");
+  connect(last, "last");
+  const before = state();
+  const preview = planConnection(before.nodes, before.edges, link);
+  expect(preview.valid).toBe(true);
+  expect(preview.targetHandle).toBe("referenceAudio");
+  expect(videoMode([...preview.edges, preview])).toBe("多参考");
+  expect(state()).toBe(before);
+  expect(videoMode(before.edges)).toBe("首尾帧");
+  state().onConnect(link);
+  expect(state().edges.map(e => e.targetHandle)).toEqual(["in", "reference", "reference", "referenceAudio"]);
+  expect(state().past.length).toBe(before.past.length + 1);
+  const committed = state().edges;
+  connect(first, "first");
+  expect(state().edges).toBe(committed);
+  state().undo();
+  expect(state().edges.map(e => e.targetHandle)).toEqual(["in", "first", "last"]);
+  state().redo();
+  expect(videoMode(state().edges)).toBe("多参考");
+  for (const edge of state().edges.slice(1)) state().disconnect(edge.id);
+  expect(videoMode(state().edges)).toBe("文生视频");
+});
+
+it("keeps a single image when switching to frames and rejects lossy or cyclic switches", () => {
+  const [video, source, img, other] = [createNode("video", pos), createNode("video", pos),
+    createNode("imageInput", pos), createNode("imageInput", pos)];
+  load("A", [video, source, img, other]);
+  const connect = (from: MonaNode, to: MonaNode, targetHandle = "in") =>
+    state().onConnect({ source: from.id, sourceHandle: "out", target: to.id, targetHandle });
+  connect(img, video);
+  connect(other, video, "last");
+  expect(state().edges.map(e => e.targetHandle)).toEqual(["first", "last"]);
+  connect(video, source);
+  const edges = state().edges;
+  connect(source, video);
+  expect(state().edges).toBe(edges);
+  expect(state().toast).toContain("循环");
+  state().addConnectedNode(video.id, referencePorts[1], "audioInput");
+  expect(state().edges.map(e => e.targetHandle)).toEqual(["reference", "reference", "referenceVideo", "referenceAudio"]);
+  state().undo();
+  expect(state().edges.map(e => e.targetHandle)).toEqual(["first", "last", "referenceVideo"]);
 });
 
 it("serializes writes, draining changes made while a close/save barrier waits", async () => {

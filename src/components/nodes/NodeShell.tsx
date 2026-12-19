@@ -48,7 +48,8 @@ function Ports({ id, type }: Pick<ShellProps, "id" | "type">) {
   const [menu, setMenu] = useState<PortDef>();
   const down = useRef([0, 0]);
   const from = useConnection(c => c.fromHandle && c.fromNode ? {
-    id: c.fromNode.id, port: getPortDef(c.fromNode.type, c.fromHandle.id, c.fromHandle.type === "source" ? "output" : "input"),
+    id: c.fromNode.id, type: c.fromNode.type,
+    port: getPortDef(c.fromNode.type, c.fromHandle.id, c.fromHandle.type === "source" ? "output" : "input"),
   } : null);
   const inputMenu = menu?.direction === "input";
   const choices = catalog.filter(item => menu && NODE_PORTS[item.type].some(p =>
@@ -57,7 +58,9 @@ function Ports({ id, type }: Pick<ShellProps, "id" | "type">) {
     {ports.map(port => {
       const input = port.direction === "input";
       const activePort = port.id === "in" ? sharedInput(type, from?.port?.type) ?? port : port;
-      const compatible = from?.port && from.id !== id && from.port.direction !== port.direction && arePortsCompatible(from.port.type, activePort.type);
+      const reverseReference = !input && from?.port?.id === "in" && from.type === "video" && sharedInput("video", port.type);
+      const compatible = from?.port && from.id !== id && from.port.direction !== port.direction &&
+        arePortsCompatible(reverseReference ? reverseReference.type : from.port.type, activePort.type);
       const offset = handleOffset(port.id);
       return <Handle key={port.id} id={port.id} type={input ? "target" : "source"}
         position={input ? Position.Left : Position.Right} style={{ top: `calc(50% + ${offset}px)` }}

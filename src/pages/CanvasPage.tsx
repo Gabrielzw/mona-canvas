@@ -26,7 +26,7 @@ import { useCanvasFileDrop } from "@/hooks/useCanvasFileDrop";
 import { useCanvasShortcuts } from "@/hooks/useCanvasShortcuts";
 import { TRANSITION_PANEL } from "@/lib/motion";
 import { alignmentGuides } from "@/lib/canvas-geometry";
-import { dropPort, validateConnection } from "@/lib/ports";
+import { connectionFromHandles, planConnection } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { useSettingsStore } from "@/stores/settings";
 import type { MonaNode } from "@/types/canvas";
@@ -73,16 +73,8 @@ function CanvasWorkspace() {
   const { isDraggingFiles, isImportingFiles } = useCanvasFileDrop();
 
   const isValidConnection = useCallback((connection: Connection | Edge) => {
-    const currentNodes = useCanvasStore.getState().nodes;
-    const currentEdges = useCanvasStore.getState().edges;
-    return validateConnection(
-      currentNodes,
-      connection.source,
-      connection.sourceHandle,
-      connection.target,
-      dropPort(currentNodes, connection.source, connection.target, connection.targetHandle),
-      currentEdges,
-    ).valid;
+    const { nodes, edges } = useCanvasStore.getState();
+    return planConnection(nodes, edges, connection).valid;
   }, []);
 
   const minimapNodeColor = useCallback((node: MonaNode) => {
@@ -111,32 +103,13 @@ function CanvasWorkspace() {
         onEdgesChange={onEdgesChange}
         onNodeDragStart={(_event, node, moving) => onNodeDragStart(node.id, moving.map((n) => n.id))}
         onNodeDragStop={onNodeDragStop}
-        onConnect={connection => onConnect({
-          ...connection, targetHandle: dropPort(nodes, connection.source, connection.target, connection.targetHandle) ?? null,
-        })}
+        onConnect={onConnect}
         onConnectEnd={(_event, connectionState: FinalConnectionState) => {
           if (connectionState.isValid === false) {
-            const currentNodes = useCanvasStore.getState().nodes;
-            const fromNode = connectionState.fromNode;
-            const toNode = connectionState.toNode;
-            if (fromNode && toNode && connectionState.fromHandle && connectionState.toHandle) {
-              const fromIsSource = connectionState.fromHandle.type === "source";
-              const source = fromIsSource ? fromNode : toNode;
-              const target = fromIsSource ? toNode : fromNode;
-              const sourceHandle = fromIsSource
-                ? connectionState.fromHandle
-                : connectionState.toHandle;
-              const targetHandle = fromIsSource
-                ? connectionState.toHandle
-                : connectionState.fromHandle;
-              const check = validateConnection(
-                currentNodes,
-                source.id,
-                sourceHandle.id,
-                target.id,
-                dropPort(currentNodes, source.id, target.id, targetHandle.id),
-                useCanvasStore.getState().edges,
-              );
+            const link = connectionFromHandles(connectionState.fromHandle, connectionState.toHandle);
+            if (link) {
+              const { nodes, edges } = useCanvasStore.getState();
+              const check = planConnection(nodes, edges, link);
               if (check.reason) showToast(check.reason);
             }
           }

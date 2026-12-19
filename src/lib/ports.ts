@@ -1,3 +1,4 @@
+import type { Connection, Edge } from "@xyflow/react";
 import type { MediaKind, MonaEdge, MonaNode, MonaNodeType, PortDef, PortType } from "@/types/canvas";
 
 const prompt: PortDef = { id: "in", label: "提示词", type: "text", direction: "input" };
@@ -12,8 +13,34 @@ export function isReference(handle?: string | null) {
   return referencePorts.some(p => p.id === handle);
 }
 
+export function isFrame(handle?: string | null) {
+  return handle === "first" || handle === "last";
+}
+
+type Endpoint = { nodeId: string; type: "source" | "target"; id?: string | null };
+
+// React Flow reports the start of the drag first, including reverse drags.
+export function connectionFromHandles(from?: Endpoint | null, to?: Endpoint | null): Connection | null {
+  if (!from || !to || from.type === to.type) return null;
+  const [output, input] = from.type === "source" ? [from, to] : [to, from];
+  return { source: output.nodeId, sourceHandle: output.id ?? null, target: input.nodeId, targetHandle: input.id ?? null };
+}
+
+export const videoModes = ["多参考", "文生视频", "首尾帧"] as const;
+export type VideoMode = typeof videoModes[number];
+
+export function videoMode(inputs: Pick<MonaEdge, "targetHandle">[]): VideoMode {
+  if (inputs.some(e => isReference(e.targetHandle))) return "多参考";
+  if (inputs.some(e => isFrame(e.targetHandle))) return "首尾帧";
+  return "文生视频";
+}
+
 export function sharedInput(target: MonaNodeType | undefined, source?: PortType) {
   return target && NODE_PORTS[target].find(p => isReference(p.id) && p.type === source);
+}
+
+export function resolveInput(target: MonaNodeType | undefined, source?: PortType, handle?: string | null) {
+  return handle === "in" ? sharedInput(target, source)?.id ?? handle : handle;
 }
 
 // Extra drop targets fan out only during connections. Resting edges share the center.
@@ -27,7 +54,39 @@ export function dropPort(nodes: MonaNode[], source: string, target: string, hand
   if (handle !== "in") return handle;
   const src = nodes.find(n => n.id === source);
   const dst = nodes.find(n => n.id === target);
-  return sharedInput(dst?.type, getPortDef(src?.type, "out", "output")?.type)?.id ?? handle;
+  return resolveInput(dst?.type, getPortDef(src?.type, "out", "output")?.type, handle);
+}
+
+// Project a gesture onto a valid graph before committing it. Never silently
+// discard audio/video or excess images to satisfy a first/last-frame request.
+export function adaptVideoInputs(edges: MonaEdge[], target: string, port?: string | null) {
+  if (isReference(port) && edges.some(e => e.target === target && isFrame(e.targetHandle))) {
+    const seen = new Set<string>();
+    return edges.flatMap(e => {
+      if (e.target !== target || !isFrame(e.targetHandle)) return [e];
+      // The same image may have been used as both the first and last frame.
+      if (seen.has(e.source)) return [];
+      seen.add(e.source);
+      return [{ ...e, id: `e_${e.source}_${target}_reference`, targetHandle: "reference" }];
+    });
+  }
+  if (isFrame(port)) {
+    const refs = edges.filter(e => e.target === target && isReference(e.targetHandle));
+    if (refs.length === 1 && refs[0].targetHandle === "reference") {
+      const opposite = port === "first" ? "last" : "first";
+      return edges.map(e => e === refs[0] ? { ...e, id: `e_${e.source}_${target}_${opposite}`, targetHandle: opposite } : e);
+    }
+  }
+  return edges;
+}
+
+export function planConnection(nodes: MonaNode[], edges: MonaEdge[], link: Connection | Edge) {
+  const { source, target, sourceHandle } = link;
+  const targetHandle = dropPort(nodes, source, target, link.targetHandle) ?? null;
+  const adapted = nodes.some(n => n.id === target && n.type === "video")
+    ? adaptVideoInputs(edges, target, targetHandle) : edges;
+  const check = validateConnection(nodes, source, sourceHandle, target, targetHandle, adapted);
+  return { ...check, targetHandle, edges: adapted };
 }
 
 export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {

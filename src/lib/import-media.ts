@@ -86,9 +86,6 @@ export function attachReference(projectId: string, id: string, port: PortDef | u
     for (const path of paths) {
       const target = state().nodes.find(n => n.id === id);
       if (state().projectId !== projectId || !target) return;
-      if (!port && state().edges.some(e => e.target === id && (e.targetHandle === "first" || e.targetHandle === "last"))) {
-        return state().showToast("请先断开首尾帧连线，再添加参考素材");
-      }
       try {
         const media = await importProjectMedia(projectId, path, kind);
         if (state().projectId !== projectId) return;

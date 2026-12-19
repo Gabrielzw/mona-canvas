@@ -3,8 +3,9 @@ import { ArrowUp, Maximize2, Minimize2, Minus, Plus, RotateCcw, Square, Workflow
 import { Popover } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useVideoInputs } from "@/hooks/useVideoInputs";
 import { bounds } from "@/lib/canvas-geometry";
-import { isReference, NODE_PORTS } from "@/lib/ports";
+import { isFrame, isReference, NODE_PORTS, videoModes, type VideoMode } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { chooseOutput, runNode, taskAction, useTasks } from "@/stores/tasks";
 import type { AiKind, MonaNode } from "@/types/canvas";
@@ -25,19 +26,19 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const type = node.type!;
   const generator: Generator = { id, type, data };
   const state = useCanvasStore.getState;
-  const incoming = useCanvasStore(useShallow(s => s.edges.filter(e => e.target === id)));
+  const { incoming, inputs, preview, mode, savedMode } = useVideoInputs(id, type === "video");
   const history = useTasks(useShallow(s => s.outputs.filter(o => o.nodeId === id)));
   const task = useTasks(s => s.tasks.find(t => t.nodeId === id));
   const running = task && !task.finishedAt;
   const [font, setFont] = useState(100);
   const [full, setFull] = useState(false);
-  const [mode, setMode] = useState("文生视频");
-  const connected = incoming.some(e => e.targetHandle === "first" || e.targetHandle === "last") ? "首尾帧"
-    : incoming.some(e => isReference(e.targetHandle)) ? "多参考" : undefined;
-  const current = connected || mode;
+  const [manual, setManual] = useState<VideoMode>("文生视频");
+  const connected = savedMode !== "文生视频";
+  useLayoutEffect(() => { setManual("文生视频"); }, [connected, incoming.length]);
+  const current = preview || connected ? mode : manual;
   const frames = type === "video" && current === "首尾帧";
   const multi = type === "video" && current === "多参考";
-  const slots = NODE_PORTS[type].filter(p => frames ? p.id === "first" || p.id === "last"
+  const slots = NODE_PORTS[type].filter(p => frames ? isFrame(p.id)
     : (type !== "video" || multi) && isReference(p.id));
   const missing = !data.prompt.trim() && !incoming.some(e => !e.targetHandle || e.targetHandle === "in") ? "请先填写提示词或连接文本"
     : frames && !incoming.some(e => e.targetHandle === "first") ? "请添加首帧"
@@ -72,7 +73,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const { getViewport, setViewport } = useReactFlow();
   // Reveal the node and editor on selection/size changes, never fight manual pan.
   useLayoutEffect(() => {
-    if (!area.w || !node.measured?.height || full || node.dragging) return;
+    if (!area.w || !node.measured?.height || full || node.dragging || connecting) return;
     const vp = getViewport();
     const left = vp.x + box.x * vp.zoom;
     const top = vp.y + box.y * vp.zoom;
@@ -81,7 +82,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
     const dx = Math.max(42 - left, Math.min(0, area.w - right - 42));
     const dy = Math.max(76 - top, Math.min(0, area.h - area.height - bottom - 90));
     if (dx || dy) void setViewport({ ...vp, x: vp.x + dx, y: vp.y + dy });
-  }, [area.w, area.h, area.height, box.width, box.height, full, getViewport, setViewport]);
+  }, [area.w, area.h, area.height, box.width, box.height, full, connecting, getViewport, setViewport]);
 
   const center = x + (box.x + box.width/2) * zoom;
   const bottom = y + (box.y + box.height) * zoom;
@@ -92,9 +93,11 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const style: CSSProperties = full ? { inset: "7% 8%", zIndex: 40 } : {
     width, left: Math.max(12, Math.min(area.w - width - 12, center - width / 2)),
     top: Math.max(8, bottom + 14 > limit && above > 50 ? above : Math.min(limit, bottom + 14)),
-    visibility: hidden || connecting || node.dragging || !area.w ? "hidden" : undefined,
+    visibility: hidden || (connecting && !preview) || node.dragging || !area.w ? "hidden" : undefined,
+    pointerEvents: preview ? "none" : undefined,
   };
   const run = (downstream: boolean) => {
+    if (connecting) return;
     if (missing) return state().showToast(missing);
     if (!running) void runNode(id, downstream);
   };
@@ -118,7 +121,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         <button title="恢复默认字号" disabled={font === 100} onClick={() => setFont(100)}><RotateCcw size={14} /></button>
         <button title={full ? "退出全屏" : "全屏编辑"} onClick={() => setFull(!full)}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
       </div>
-      <References id={id} slots={slots} incoming={incoming} multi={multi} />
+      <References id={id} slots={slots} incoming={inputs} multi={multi} />
       <textarea id={`prompt-${id}`} aria-label="提示词" className="min-h-20 flex-1 resize-none bg-transparent leading-relaxed outline-none placeholder:text-muted-foreground"
         style={{ fontSize: 13 * font / 100 }} value={data.prompt}
         placeholder={{ image: "描述你想生成的画面，按 / 调用技能...", video: multi ? "例如：让 @Image1 中的人物模仿 @Video1 的动作，跟随 @Audio1 的节奏" : "描述您的修改或生成需求...", llm: "描述你想生成的文本，或用 {{input}} 引用上游内容..." }[type]}
@@ -134,7 +137,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       {task?.error && <p className="max-h-16 overflow-auto text-xs break-all text-destructive select-text">{task.error}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {type === "video" && <Picker title="生成模式" label={current}>
-          {["多参考", "文生视频", "首尾帧"].map(m => <Popover.Close key={m} className="node-choice" disabled={!!connected && connected !== m} onClick={() => setMode(m)}>{m}</Popover.Close>)}
+          {videoModes.map(m => <Popover.Close key={m} className="node-choice" disabled={connected && current !== m} onClick={() => setManual(m)}>{m}</Popover.Close>)}
           {connected && <p className="px-2 text-xs text-muted-foreground">断开参考素材或首尾帧连线后可切换模式</p>}
         </Picker>}
         <Parameters {...generator} frames={frames} />
