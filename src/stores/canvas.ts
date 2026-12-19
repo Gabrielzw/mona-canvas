@@ -19,7 +19,7 @@ import { aspectRatio, createNode, mediaWidth, numberTitle } from "@/lib/node-fac
 import { saveProjectCanvas, saveProjectViewport } from "@/lib/ipc";
 import { arePortsCompatible, NODE_PORTS, planConnection } from "@/lib/ports";
 import { useProjectStore } from "@/stores/project";
-import type { Bookmark, MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail, Storyboard } from "@/types/canvas";
+import type { Bookmark, MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail, Storyboard, StoryPlan } from "@/types/canvas";
 
 export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
 export type InteractionMode = "select" | "pan";
@@ -88,6 +88,9 @@ function selectedSnapshot(nodes: MonaNode[], edges: MonaEdge[]) {
 interface CanvasState {
   projectId: string | null;
   storyboard?: Storyboard;
+  storyPlan?: StoryPlan;
+  setStoryPlan: (plan: StoryPlan) => void;
+  applyPrompts: (ids: string[], prompt: string) => void;
   bookmarks: Bookmark[];
   setBookmarks: (items: Bookmark[]) => void;
   arrange: (mode: Layout, selection: boolean) => void;
@@ -127,7 +130,7 @@ interface CanvasState {
 
   // Discrete mutations
   addNodes: (newNodes: MonaNode[]) => void;
-  insertWorkflow: (graph: GraphSnapshot) => void;
+  insertWorkflow: (graph: GraphSnapshot, groupsOnly?: boolean) => void;
   addConnectedNode: (anchorNodeId: string, anchorPort: PortDef, target: MonaNodeType | MonaNode, drop?: MonaNode["position"]) => void;
   setMediaNode: (id: string, replacement: MonaNode) => void;
   disconnect: (edgeId: string) => void;
@@ -158,6 +161,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   projectId: null,
   bookmarks: [],
   setBookmarks: bookmarks => { set({bookmarks}); get().scheduleSave(); },
+  setStoryPlan: storyPlan => { set({storyPlan}); get().scheduleSave(); },
+  applyPrompts: (ids, prompt) => {
+    const { nodes, edges, past } = get();
+    const selected = new Set(ids);
+    const next = nodes.map(n => selected.has(n.id) && (n.type === "image" || n.type === "video" || n.type === "llm")
+      ? { ...n, data: { ...n.data, prompt } } : n);
+    set({ nodes: next, past: pushPast(past, cloneGraphSnapshot(nodes, edges)), future: [] });
+    get().scheduleSave();
+  },
   arrange: (mode, selection) => {
     const { nodes,edges,past } = get();
     const next = arrange(nodes,mode,selection);
@@ -207,6 +219,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       projectId: detail.id,
       storyboard: doc.storyboard,
+      storyPlan: doc.storyPlan,
       bookmarks: doc.bookmarks ?? [],
       nodes: doc.nodes,
       edges: doc.edges,
@@ -232,6 +245,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       projectId: null,
       storyboard: undefined,
+      storyPlan: undefined,
       bookmarks: [],
       nodes: [],
       edges: [],
@@ -419,11 +433,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().scheduleSave();
   },
 
-  insertWorkflow: (graph) => {
+  insertWorkflow: (graph, groupsOnly = false) => {
     const { nodes, edges, past } = get();
     set({
       nodes: [...nodes.map(n => n.selected ? { ...n, selected: false } : n),
-        ...graph.nodes.map(n => ({ ...n, selected: true }))],
+        ...graph.nodes.map(n => ({ ...n, selected: !groupsOnly || n.type === "group" }))],
       edges: [...edges.map(e => e.selected ? { ...e, selected: false } : e), ...graph.edges],
       past: pushPast(past, cloneGraphSnapshot(nodes, edges)),
       future: [],
@@ -734,7 +748,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const drain = async () => {
       while (owner === session) {
         clearSaveTimer();
-        const { projectId, nodes, edges, storyboard, bookmarks, viewport, saveStatus, hasPendingViewportSave } = get();
+        const { projectId, nodes, edges, storyboard, bookmarks, storyPlan, viewport, saveStatus, hasPendingViewportSave } = get();
         if (!projectId) return true;
         const content = saveStatus === "dirty" || saveStatus === "error";
         if (!content && !hasPendingViewportSave) return true;
@@ -744,7 +758,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             set({ saveStatus: "saving", saveError: null });
             const coverPath = deriveProjectCover(nodes);
             const updatedAt = await saveProjectCanvas({
-              id: projectId, canvasJson: serializeCanvasJson(nodes, edges, storyboard, bookmarks), viewportJson,
+              id: projectId, canvasJson: serializeCanvasJson(nodes, edges, storyboard, bookmarks, storyPlan), viewportJson,
               schemaVersion: CURRENT_CANVAS_SCHEMA_VERSION, coverPath,
             });
             if (session !== owner) return false;

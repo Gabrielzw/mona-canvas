@@ -1,6 +1,7 @@
 use super::store::Output;
 use crate::{
     config::{AppError, AppResult},
+    db::cards::Card,
     media::{ffmpeg::Frame, MediaKind},
     providers::{settings::Settings, Kind},
 };
@@ -49,6 +50,7 @@ impl Node {
 pub enum MediaSource {
     Asset(String),
     Output(String),
+    Global(String),
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Text {
@@ -100,6 +102,8 @@ pub struct Job {
     pub model: String,
     pub title: String,
     pub prompt: Text,
+    #[serde(default)]
+    pub card_context: String,
     pub temperature: f64,
     pub size: String,
     pub duration: u32,
@@ -113,6 +117,131 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn remap_dependencies(&mut self, ids: &HashMap<String, String>) {
+        fn update(id: &mut String, ids: &HashMap<String, String>) {
+            if let Some(new) = ids.get(id) {
+                *id = new.clone();
+            }
+        }
+        fn text(t: &mut Text, ids: &HashMap<String, String>) {
+            match t {
+                Text::Result(id) => update(id, ids),
+                Text::Template(_, inputs) => inputs.iter_mut().for_each(|input| text(input, ids)),
+            }
+        }
+        text(&mut self.prompt, ids);
+        for dep in &mut self.dependencies {
+            update(dep, ids);
+        }
+        for src in self
+            .first
+            .iter_mut()
+            .chain(&mut self.last)
+            .chain(&mut self.reference)
+            .chain(self.references.iter_mut().map(|(_, s)| s))
+            .chain(self.frame.iter_mut().map(|(s, _)| s))
+        {
+            if let MediaSource::Output(id) = src {
+                update(id, ids);
+            }
+        }
+    }
+    // Resolve only mentions written on the canvas, never text returned by a model.
+    // Freeze the chosen media IDs and descriptions before the job enters the queue.
+    fn bind_cards(&mut self, node: &Node, cards: &[Card]) -> AppResult<()> {
+        if self.frame.is_some() {
+            return Ok(());
+        }
+        let raw = self.prompt.render(&|_| Ok(String::new()))?;
+        let mut used = HashSet::new();
+        let mut pictures = vec![];
+        for part in raw.split('@').skip(1) {
+            let name = part
+                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+                .next()
+                .unwrap_or_default();
+            let Some(card) = cards.iter().find(|c| c.name == name) else {
+                continue;
+            };
+            if !used.insert(&card.id) {
+                continue;
+            }
+            let options = &node.data["cardUses"][&card.id];
+            let outfit = options["outfit"].as_str().unwrap_or(&card.outfit);
+            self.card_context
+                .push_str(&format!("\n{} @{}：{}", card.kind, name, card.description));
+            if !outfit.trim().is_empty() {
+                self.card_context.push_str(&format!("；补充设定：{outfit}"));
+            }
+            if self.card_context.len() > 131072 {
+                return Err(AppError::Ai("卡片设定过长，请减少引用".into()));
+            }
+            let index = options["image"].as_i64().unwrap_or_else(|| {
+                if self.first.is_some() {
+                    -1
+                } else {
+                    card.images
+                        .iter()
+                        .position(Option::is_some)
+                        .map_or(-1, |i| i as i64)
+                }
+            });
+            if index == -1 {
+                continue;
+            }
+            let id = card
+                .images
+                .get(index as usize)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| AppError::Ai(format!("请重新选择 @{name} 的参考图")))?;
+            if !pictures.contains(&id) {
+                pictures.push(id);
+            }
+        }
+        let count = pictures.len()
+            + self
+                .references
+                .iter()
+                .filter(|(k, _)| *k == MediaKind::Image)
+                .count()
+            + usize::from(self.reference.is_some())
+            + usize::from(self.first.is_some())
+            + usize::from(self.last.is_some());
+        let max = if self.kind == Kind::Video { 32 } else { 1 };
+        let limit = self
+            .settings
+            .reference_limits
+            .get(&self.model)
+            .copied()
+            .unwrap_or(max)
+            .min(max);
+        if count > usize::from(limit) {
+            let reason = if limit == 0 {
+                "不支持参考图".into()
+            } else {
+                format!("最多支持 {limit} 张参考图")
+            };
+            return Err(AppError::Ai(format!(
+                "「{}」模型 {} {reason}，当前 {count} 张，请减少连线或将卡片设为仅文字",
+                self.title, self.model
+            )));
+        }
+        if self.first.is_some() && !pictures.is_empty() {
+            return Err(AppError::Ai(format!(
+                "「{}」已使用首尾帧，请将卡片设为仅文字",
+                self.title
+            )));
+        }
+        for id in pictures {
+            let pic = MediaSource::Global(id.clone());
+            if self.kind == Kind::Video {
+                self.references.push((MediaKind::Image, pic));
+            } else {
+                self.reference = Some(pic);
+            }
+        }
+        Ok(())
+    }
     pub fn url(&self) -> &str {
         if self.frame.is_some() {
             return "local:ffmpeg";
@@ -232,6 +361,7 @@ impl<'a> Planner<'a> {
                 model: "FFmpeg".into(),
                 title: node.string("title").into(),
                 prompt: Text::Template(String::new(), vec![]),
+                card_context: String::new(),
                 temperature: 0.,
                 size: String::new(),
                 duration: 0,
@@ -318,6 +448,7 @@ impl<'a> Planner<'a> {
             model: model.into(),
             title: node.string("title").into(),
             prompt,
+            card_context: String::new(),
             temperature,
             size: node.string("size").into(),
             duration,
@@ -330,6 +461,7 @@ impl<'a> Planner<'a> {
     }
 }
 
+#[cfg(test)]
 pub fn plan(
     raw: &str,
     start: &str,
@@ -337,7 +469,7 @@ pub fn plan(
     settings: &Settings,
     outputs: &[Output],
 ) -> AppResult<Vec<Plan>> {
-    plan_scope(raw, &[start.to_owned()], downstream, settings, outputs)
+    plan_scope(raw, &[start.to_owned()], downstream, settings, outputs, &[])
 }
 
 pub fn plan_scope(
@@ -346,6 +478,7 @@ pub fn plan_scope(
     downstream: bool,
     settings: &Settings,
     outputs: &[Output],
+    cards: &[Card],
 ) -> AppResult<Vec<Plan>> {
     let graph: Graph = serde_json::from_str(raw)?;
     let nodes: HashMap<_, _> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
@@ -397,6 +530,7 @@ pub fn plan_scope(
     for node in &graph.nodes {
         if let Some(id) = planner.scheduled.get(node.id.as_str()).cloned() {
             let mut job = planner.job(node, node.kind().unwrap(), settings)?;
+            job.bind_cards(node, cards)?;
             let count = if node.ty == "image" && !node.data["count"].is_null() {
                 node.data["count"].as_u64().unwrap_or(0)
             } else {

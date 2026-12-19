@@ -13,6 +13,7 @@ export interface FrameData extends Record<string, unknown> {
 }
 
 export interface AiNodeData extends Record<string, unknown> {
+  cardUses?: Record<string, { image?: number; outfit?: string }>;
   count?: number;
   title: string;
   prompt: string;
@@ -114,6 +115,23 @@ export interface CanvasDocument {
   edges: MonaEdge[];
   storyboard?: Storyboard;
   bookmarks?: Bookmark[];
+  storyPlan?: StoryPlan;
+}
+
+export interface StoryRow {
+  id: string;
+  scale: string;
+  scene: string;
+  motion: string;
+  duration: number;
+  cards: string[];
+}
+
+export interface StoryPlan {
+  story: string;
+  seconds: number;
+  ratio: string;
+  rows: StoryRow[];
 }
 
 export interface Bookmark extends Viewport { name: string }

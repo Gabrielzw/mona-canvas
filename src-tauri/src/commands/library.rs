@@ -1,4 +1,5 @@
 use super::projects::MEDIA_IO;
+use crate::db::cards::Card;
 use crate::{
     config::{AppError, AppResult, DataPaths},
     db::Database,
@@ -11,6 +12,16 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tauri::State;
 use uuid::Uuid;
+
+#[tauri::command]
+pub fn list_cards(state: State<'_, AppState>) -> AppResult<Vec<Card>> {
+    state.db.cards()
+}
+
+#[tauri::command]
+pub fn save_card(state: State<'_, AppState>, card: Card) -> AppResult<()> {
+    state.db.save_card(card)
+}
 
 pub(super) async fn with_media<T: Send + 'static>(
     state: &AppState,
@@ -164,7 +175,7 @@ pub async fn import_global(
     .await
 }
 
-pub(super) fn source(
+pub(crate) fn source(
     paths: &DataPaths,
     db: &Database,
     project: Option<&str>,

@@ -12,6 +12,103 @@ struct Fixture {
 }
 
 #[test]
+fn cards_freeze_project_overrides_and_check_limits_before_submission() {
+    use crate::db::cards::Card;
+    let f = Fixture::new();
+    let image = f.paths.cache_dir.join("front.png");
+    image::RgbImage::new(8, 4).save(&image).unwrap();
+    let global = crate::media::import_media(&f.paths, &f.db, None, &image, None, None).unwrap();
+    let mut card = Card {
+        id: String::new(),
+        kind: "角色".into(),
+        name: "林小雨".into(),
+        description: "短发".into(),
+        outfit: "蓝衣".into(),
+        images: [Some("other-project".into()), None, None],
+    };
+    assert!(f.db.save_card(card.clone()).is_err());
+    card.images[0] = Some(global.asset_id.clone());
+    f.db.save_card(card.clone()).unwrap();
+    assert!(f.db.save_card(card).is_err());
+    let cards = f.db.cards().unwrap();
+    let mut graph = json!({"nodes":[
+        {"id":"text","type":"text","data":{"text":"@林小雨 站在街上，@林小雨 回头。"}},
+        {"id":"i","type":"image","data":{"cardUses":{(cards[0].id.clone()):{"outfit":"黄雨衣"}}}},
+        {"id":"v","type":"video","data":{"duration":"4","prompt":"推进"}}
+    ],"edges":[{"source":"text","target":"i"},{"source":"text","target":"v"},{"source":"i","target":"v","targetHandle":"first"}]});
+    let mut settings = Settings::default();
+    let plan = |canvas: &Value, s: &Settings| {
+        graph::plan_scope(
+            &canvas.to_string(),
+            &["i".into(), "v".into()],
+            false,
+            s,
+            &[],
+            &cards,
+        )
+    };
+    let jobs = plan(&graph, &settings).unwrap();
+    assert!(matches!(&jobs[0].job.reference,Some(MediaSource::Global(id)) if id==&global.asset_id));
+    assert_eq!(jobs[0].job.card_context.matches("黄雨衣").count(), 1);
+    assert!(jobs[1].job.card_context.contains("蓝衣"));
+    assert!(jobs[1].job.references.is_empty());
+    assert!(matches!(&jobs[1].job.first,Some(MediaSource::Output(id)) if id==&jobs[0].id));
+    settings.reference_limits.insert(settings.image.clone(), 0);
+    assert!(plan(&graph, &settings).is_err());
+    graph["nodes"][1]["data"]["cardUses"][&cards[0].id]["image"] = json!(-1);
+    assert!(plan(&graph, &settings).unwrap()[0].job.reference.is_none());
+    assert!(f.db.tasks(None).unwrap().is_empty());
+}
+
+#[test]
+fn pause_stops_only_new_submissions_and_retry_relinks_only_selected_failures() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let jobs = graph::plan(&f.graph(), "llm", true, &Settings::default(), &[]).unwrap();
+    db.enqueue(&f.project, &jobs, None).unwrap();
+    let (a, b, c) = (&jobs[0].id, &jobs[1].id, &jobs[2].id);
+    db.advance(a, "polling", -1, Some("remote")).unwrap();
+    db.set_paused(&f.project, true).unwrap();
+    assert!(Database::open(&f.paths.db_path)
+        .unwrap()
+        .paused(&f.project)
+        .unwrap());
+    assert!(!db.claim(b).unwrap());
+    assert_eq!(db.tasks(None).unwrap().len(), 1);
+    assert_eq!(db.tasks(Some(&f.project)).unwrap().len(), 3);
+    db.set_paused(&f.project, false).unwrap();
+    assert!(db.claim(b).unwrap());
+    for id in [a, b, c] {
+        db.stop(id, Some("failed"), false).unwrap();
+    }
+    assert!(db.retry_selected(&f.project, &[b.clone()]).is_err());
+    assert!(db.retry_selected("other", &[a.clone()]).is_err());
+    let retry = db
+        .retry_selected(&f.project, &[a.clone(), b.clone()])
+        .unwrap();
+    assert_eq!(retry.len(), 2);
+    assert_eq!(retry[1].job.dependencies, [retry[0].id.clone()]);
+    assert_eq!(
+        retry[1]
+            .job
+            .prompt
+            .render(&|id| {
+                assert_eq!(id, retry[0].id);
+                Ok("雨夜".into())
+            })
+            .unwrap(),
+        "绘制 场景：雨夜"
+    );
+    let all = db
+        .retry_selected(&f.project, &[a.clone(), b.clone(), c.clone()])
+        .unwrap();
+    assert!(matches!(&all[2].job.first,Some(MediaSource::Output(id)) if id==&all[1].id));
+    db.enqueue(&f.project, &retry, None).unwrap();
+    assert_eq!(db.tasks(None).unwrap().len(), 2);
+    assert!(db.enqueue(&f.project, &all, None).is_err());
+}
+
+#[test]
 fn group_runs_only_members_in_dependency_order_and_saves_tiles() {
     let f = Fixture::new();
     let source = f.paths.cache_dir.join("board.png");
@@ -37,7 +134,7 @@ fn group_runs_only_members_in_dependency_order_and_saves_tiles() {
     let mut raw: Value = serde_json::from_str(&f.graph()).unwrap();
     let members = ["image".into(), "llm".into()];
     let settings = Settings::default();
-    let plans = graph::plan_scope(&raw.to_string(), &members, false, &settings, &[]).unwrap();
+    let plans = graph::plan_scope(&raw.to_string(), &members, false, &settings, &[], &[]).unwrap();
     assert_eq!(
         plans.iter().map(|p| p.node.as_str()).collect::<Vec<_>>(),
         ["llm", "image"]
@@ -49,6 +146,7 @@ fn group_runs_only_members_in_dependency_order_and_saves_tiles() {
         &["video".into(), "image".into(), "llm".into()],
         false,
         &settings,
+        &[],
         &[]
     )
     .is_err());
@@ -434,6 +532,7 @@ fn local_provider_runs_full_graph() {
             "GET /v1/account",
             "GET /v1/models",
             "POST /v1/chat/completions",
+            "POST /v1/upload",
             "POST /v1/images/generations",
             "GET /v1/images/generations/i1",
             "GET /frame",
@@ -486,7 +585,11 @@ fn local_provider_runs_full_graph() {
                     json!({"choices":[{"message":{"content":"海边"}}]})
                 }
                 "POST /v1/images/generations" => {
-                    assert_eq!(body["prompt"], "绘制 场景：海边");
+                    assert_eq!(
+                        body["prompt"],
+                        "绘制 场景：海边 @林小雨\n角色 @林小雨：短发；补充设定：雨衣"
+                    );
+                    assert_eq!(body["image_url"], format!("{base}/input"));
                     assert_eq!(body["async"], true);
                     json!({"task_id":"i1","status":"processing"})
                 }
@@ -555,7 +658,22 @@ fn local_provider_runs_full_graph() {
     let asset = crate::media::import_project_media(&f.paths, db, &f.project, &audio, Some("audio"))
         .unwrap();
     assert!(asset.thumb_path.is_none());
+    let front = f.paths.cache_dir.join("front.png");
+    image::RgbImage::new(4, 4).save(&front).unwrap();
+    let image = crate::media::import_media(&f.paths, db, None, &front, None, None).unwrap();
+    db.save_card(crate::db::cards::Card {
+        id: String::new(),
+        kind: "角色".into(),
+        name: "林小雨".into(),
+        description: "短发".into(),
+        outfit: "蓝衣".into(),
+        images: [Some(image.asset_id), None, None],
+    })
+    .unwrap();
+    let card = db.cards().unwrap().remove(0);
     let mut canvas: Value = serde_json::from_str(&f.graph()).unwrap();
+    canvas["nodes"][1]["data"]["prompt"] = json!("绘制 {{input}} @林小雨");
+    canvas["nodes"][1]["data"]["cardUses"] = json!({(card.id):{"outfit":"雨衣"}});
     canvas["nodes"].as_array_mut().unwrap().extend([
         json!({"id":"audio","type":"audioInput","data":{"assetId":asset.asset_id}}),
         json!({"id":"remix","type":"video","data":{"prompt":"混合参考","duration":"6"}}),
@@ -572,7 +690,15 @@ fn local_provider_runs_full_graph() {
         let _ = send.send(t);
     })
     .unwrap();
+    queue.set_paused(&f.project, true).unwrap();
     assert_eq!(queue.run(&f.project, "llm", true).unwrap(), 4);
+    assert!(db.tasks(None).unwrap().is_empty());
+    assert!(db
+        .tasks(Some(&f.project))
+        .unwrap()
+        .iter()
+        .all(|t| t.status == "pending"));
+    queue.set_paused(&f.project, false).unwrap();
     let mut done = Vec::new();
     while done.len() < 4 {
         let t = recv.recv_timeout(Duration::from_secs(18)).unwrap();
@@ -582,6 +708,10 @@ fn local_provider_runs_full_graph() {
         }
     }
     assert_eq!(done, ["llm", "image", "video", "remix"]);
+    assert!(queue
+        .run_group(&f.project, &["image".into(), "video".into()], true)
+        .is_err());
+    assert_eq!(db.tasks(Some(&f.project)).unwrap().len(), 4);
     drop(queue);
     assert!(matches!(
         recv.recv_timeout(Duration::from_secs(2)),

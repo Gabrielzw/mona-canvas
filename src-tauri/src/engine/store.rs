@@ -88,7 +88,8 @@ impl Database {
             if project.is_some() {
                 "project_id=?1"
             } else {
-                "finished_at IS NULL"
+                "finished_at IS NULL AND (status!='pending' OR external_task_id IS NOT NULL
+                    OR project_id NOT IN (SELECT project_id FROM paused_projects))"
             },
             if project.is_some() { "DESC" } else { "ASC" }
         ))?;
@@ -116,9 +117,25 @@ impl Database {
     }
 
     pub fn enqueue(&self, project: &str, plans: &[Plan], resume: Option<&str>) -> AppResult<()> {
+        self.enqueue_checked(project, plans, resume, false)
+    }
+
+    pub fn enqueue_checked(
+        &self,
+        project: &str,
+        plans: &[Plan],
+        resume: Option<&str>,
+        skip_completed: bool,
+    ) -> AppResult<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         for p in plans {
+            // A result may have arrived since the UI calculated the plan.
+            // Reject the whole stale plan rather than billing twice or orphaning dependants.
+            if skip_completed && tx.query_row("SELECT EXISTS(SELECT 1 FROM node_outputs WHERE project_id=?1 AND node_id=?2 AND is_active=1)",
+                params![project,p.node],|r|r.get::<_,bool>(0))? {
+                return Err(AppError::Ai(format!("「{}」已有新结果，本批未提交。请核对清单后重试",p.job.title)));
+            }
             let batch = p.job.batch.as_ref().map(|b| &b.id);
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND node_id=?2 AND finished_at IS NULL
                 AND (?3 IS NULL OR json_extract(input_json,'$.batch.id') IS NOT ?3))",
@@ -134,6 +151,81 @@ impl Database {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn paused(&self, project: &str) -> AppResult<bool> {
+        Ok(self.conn.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM paused_projects WHERE project_id=?1)",
+            [project],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn set_paused(&self, project: &str, paused: bool) -> AppResult<()> {
+        self.conn.lock().unwrap().execute(
+            if paused {
+                "INSERT OR IGNORE INTO paused_projects(project_id) VALUES(?1)"
+            } else {
+                "DELETE FROM paused_projects WHERE project_id=?1"
+            },
+            [project],
+        )?;
+        Ok(())
+    }
+
+    // The dispatch list may predate a pause. Claim the next local submission
+    // atomically with the pause check, leaving remote polls entirely alone.
+    pub fn claim(&self, id: &str) -> AppResult<bool> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE tasks SET status='submitting'
+            WHERE id=?1 AND status='pending' AND finished_at IS NULL
+            AND project_id NOT IN (SELECT project_id FROM paused_projects)",
+            [id],
+        )? == 1)
+    }
+
+    pub fn retry_selected(&self, project: &str, ids: &[String]) -> AppResult<Vec<Plan>> {
+        use std::collections::HashMap;
+        let replacements: HashMap<_, _> = ids
+            .iter()
+            .map(|id| (id.clone(), Uuid::new_v4().to_string()))
+            .collect();
+        if ids.is_empty() || replacements.len() != ids.len() {
+            return Err(AppError::Ai("请选择要重试的失败任务".into()));
+        }
+        let current = self.provider()?.settings;
+        let mut plans = Vec::new();
+        for id in ids {
+            let task = self.task(id)?;
+            if task.project_id != project || task.status != "failed" {
+                return Err(AppError::Ai("只能重试当前项目的失败项".into()));
+            }
+            let mut job = self.job(id)?;
+            if job.frame.is_none() {
+                if job.url() != current.url(job.kind == Kind::Llm) {
+                    return Err(AppError::Ai(
+                        "服务地址已更改，请切回原站点或在画布上重新运行".into(),
+                    ));
+                }
+                job.settings = current.clone();
+            }
+            for dep in &job.dependencies {
+                if !replacements.contains_key(dep) && self.task(dep)?.status != "succeeded" {
+                    return Err(AppError::Ai(format!(
+                        "「{}」需要同时勾选失败的上游，或从画布重新运行",
+                        job.title
+                    )));
+                }
+            }
+            job.remap_dependencies(&replacements);
+            job.retry_of = Some(id.clone());
+            plans.push(Plan {
+                id: replacements[id].clone(),
+                node: task.node_id,
+                job,
+            });
+        }
+        Ok(plans)
     }
 
     pub fn retry(&self, id: &str, query_original: bool) -> AppResult<String> {
@@ -356,6 +448,9 @@ impl Database {
 
     pub fn media_path(&self, project: &str, pic: &MediaSource, kind: &str) -> AppResult<PathBuf> {
         let (table, id) = match pic {
+            MediaSource::Global(_) => {
+                return Err(AppError::Ai("请从全局素材库读取卡片图片".into()))
+            }
             MediaSource::Asset(id) => ("assets", id),
             MediaSource::Output(id) => ("node_outputs", id),
         };

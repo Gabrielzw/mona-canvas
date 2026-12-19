@@ -35,12 +35,13 @@ export function cloneGraphSnapshot(nodes: MonaNode[], edges: MonaEdge[]): {
   };
 }
 
-export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"], bookmarks?: CanvasDocument["bookmarks"]): string {
+export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"], bookmarks?: CanvasDocument["bookmarks"], storyPlan?: CanvasDocument["storyPlan"]): string {
   const doc: CanvasDocument = {
     schema_version: CURRENT_CANVAS_SCHEMA_VERSION,
     nodes: nodes.map(stripNodeEphemeral),
     edges: edges.map(stripEdgeEphemeral),
     storyboard,
+    storyPlan,
     bookmarks: bookmarks?.length ? bookmarks : undefined,
   };
   return JSON.stringify(doc);
@@ -64,7 +65,14 @@ export function parseCanvasJson(raw: string): CanvasDocument {
   }
   const bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter(b => b && typeof b.name === "string"
     && [b.x,b.y,b.zoom].every(Number.isFinite) && b.zoom > 0) : undefined;
-  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges), storyboard, bookmarks };
+  const { storyPlan } = parsed;
+  if (storyPlan !== undefined && (!storyPlan || typeof storyPlan.story !== "string" || typeof storyPlan.ratio !== "string"
+    || !Number.isInteger(storyPlan.seconds) || !Array.isArray(storyPlan.rows) || storyPlan.rows.some(row =>
+      !row || ![row.id,row.scale,row.scene,row.motion].every(v => typeof v === "string") ||
+      !Array.isArray(row.cards) || row.cards.some(v => typeof v !== "string") || !Number.isInteger(row.duration)))) {
+    throw new Error("智能分镜草稿损坏，已停止加载以保护原项目");
+  }
+  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges), storyboard, bookmarks, storyPlan };
 }
 
 export function parseViewportJson(raw: string): CanvasViewport {

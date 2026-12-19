@@ -6,6 +6,7 @@ import { createMediaNode, createNode } from "./node-factory";
 export type Point = [number, number];
 export type Rect = [number, number, number, number];
 export type Edit =
+  | { type: "centerCrop"; ratio: number }
   | { type: "crop"; rect: Rect }
   | { type: "split"; x: number[]; y: number[] }
   | { type: "join"; vertical: boolean; gap: number; color: number[] }

@@ -79,9 +79,10 @@ pub fn run_group(
     queue: State<'_, Arc<Queue>>,
     project_id: String,
     members: Vec<String>,
+    skip_completed: Option<bool>,
 ) -> AppResult<usize> {
     let _gate = super::updater::submission_guard()?;
-    queue.run_group(&project_id, &members)
+    queue.run_group(&project_id, &members, skip_completed.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -129,6 +130,30 @@ pub async fn assist_prompt(
         Reply::Text(text) if !text.trim().is_empty() => Ok(text.trim().to_owned()),
         _ => Err(AppError::Ai("聊天模型未返回建议，请重试".into())),
     }
+}
+
+#[tauri::command]
+pub fn queue_paused(state: State<'_, AppState>, project_id: String) -> AppResult<bool> {
+    state.db.paused(&project_id)
+}
+
+#[tauri::command]
+pub fn set_queue_paused(
+    queue: State<'_, Arc<Queue>>,
+    project_id: String,
+    paused: bool,
+) -> AppResult<()> {
+    queue.set_paused(&project_id, paused)
+}
+
+#[tauri::command]
+pub fn retry_selected(
+    queue: State<'_, Arc<Queue>>,
+    project_id: String,
+    ids: Vec<String>,
+) -> AppResult<usize> {
+    let _gate = super::updater::submission_guard()?;
+    queue.retry_selected(&project_id, &ids)
 }
 
 #[tauri::command]

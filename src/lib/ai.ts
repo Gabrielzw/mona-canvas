@@ -7,6 +7,7 @@ export interface ProviderSettings {
   llm: string;
   image: string;
   imageLimits: Record<string,number>;
+  referenceLimits?: Record<string,number>;
   video: string;
   concurrency: number;
   jik: boolean;
@@ -60,9 +61,13 @@ export interface Output {
 }
 
 export const ai = {
+  paused: (projectId: string) => invoke<boolean>("queue_paused", { projectId }),
+  pause: (projectId: string, paused: boolean) => invoke<void>("set_queue_paused", { projectId, paused }),
+  retrySelected: (projectId: string, ids: string[]) => invoke<number>("retry_selected", { projectId, ids }),
   assist: (projectId: string, prompt: string, assetId?: string) =>
     invoke<string>("assist_prompt",{ projectId,prompt,assetId:assetId ?? null }),
-  group: (projectId: string, members: string[]) => invoke<number>("run_group",{projectId,members}),
+  group: (projectId: string, members: string[], skipCompleted: boolean) =>
+    invoke<number>("run_group",{projectId,members,skipCompleted}),
   settings: () => invoke<ProviderInfo>("get_provider"),
   save: (settings: ProviderSettings, key: string | null, chatKey: string | null) =>
     invoke<ProviderInfo>("save_provider", { settings, key, chatKey }),

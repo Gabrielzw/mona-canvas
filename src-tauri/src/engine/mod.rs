@@ -91,28 +91,40 @@ impl Queue {
     pub fn run(&self, project: &str, node: &str, downstream: bool) -> AppResult<usize> {
         let canvas = self.db.get_project(project)?;
         let saved = self.db.provider()?;
-        let plans = graph::plan(
+        let plans = graph::plan_scope(
             &canvas.canvas_json,
-            node,
+            &[node.into()],
             downstream,
             &saved.settings,
             &self.db.outputs(project)?,
+            &self.db.cards()?,
         )?;
-        self.submit(project, plans)
+        self.submit(project, plans, false)
     }
 
-    pub fn run_group(&self, project: &str, members: &[String]) -> AppResult<usize> {
+    pub fn run_group(
+        &self,
+        project: &str,
+        members: &[String],
+        skip_completed: bool,
+    ) -> AppResult<usize> {
         let plans = graph::plan_scope(
             &self.db.get_project(project)?.canvas_json,
             members,
             false,
             &self.db.provider()?.settings,
             &self.db.outputs(project)?,
+            &self.db.cards()?,
         )?;
-        self.submit(project, plans)
+        self.submit(project, plans, skip_completed)
     }
 
-    fn submit(&self, project: &str, plans: Vec<graph::Plan>) -> AppResult<usize> {
+    fn submit(
+        &self,
+        project: &str,
+        plans: Vec<graph::Plan>,
+        skip_completed: bool,
+    ) -> AppResult<usize> {
         let saved = self.db.provider()?;
         for chat in [true, false] {
             if let Some(plan) = plans
@@ -122,7 +134,8 @@ impl Queue {
                 saved.key(chat, plan.job.url(), None)?;
             }
         }
-        self.db.enqueue(project, &plans, None)?;
+        self.db
+            .enqueue_checked(project, &plans, None, skip_completed)?;
         for p in &plans {
             self.emit(&p.id);
         }
@@ -143,6 +156,16 @@ impl Queue {
     pub fn retry(&self, id: &str, query_original: bool) -> AppResult<()> {
         let new_id = self.db.retry(id, query_original)?;
         self.emit(&new_id);
+        self.notify.notify_one();
+        Ok(())
+    }
+
+    pub fn retry_selected(&self, project: &str, ids: &[String]) -> AppResult<usize> {
+        self.submit(project, self.db.retry_selected(project, ids)?, false)
+    }
+
+    pub fn set_paused(&self, project: &str, paused: bool) -> AppResult<()> {
+        self.db.set_paused(project, paused)?;
         self.notify.notify_one();
         Ok(())
     }
@@ -180,6 +203,9 @@ impl Queue {
             {
                 continue;
             }
+            if t.status == "pending" && t.external.is_none() && !self.db.claim(&t.id)? {
+                continue;
+            }
             let token = CancellationToken::new();
             active.insert(t.id.clone(), (job.url().into(), token.clone()));
             let queue = self.clone();
@@ -208,6 +234,9 @@ impl Queue {
         source: &MediaSource,
         media: MediaKind,
     ) -> AppResult<std::path::PathBuf> {
+        if let MediaSource::Global(id) = source {
+            return crate::commands::library::source(&self.paths, &self.db, None, id).map(|s| s.0);
+        }
         let path = self
             .db
             .media_path(&t.project_id, source, media.name())?
@@ -278,7 +307,8 @@ impl Queue {
             self.emit(&t.id);
             Ok(())
         };
-        let prompt = job.prompt.render(&|id| self.db.text(&t.project_id, id))?;
+        let mut prompt = job.prompt.render(&|id| self.db.text(&t.project_id, id))?;
+        prompt.push_str(&job.card_context);
         if prompt.trim().is_empty() {
             return Err(AppError::Ai("提示词不能为空".into()));
         }

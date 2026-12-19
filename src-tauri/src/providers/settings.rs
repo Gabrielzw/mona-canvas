@@ -17,6 +17,8 @@ pub struct Settings {
     pub image: String,
     #[serde(default)]
     pub image_limits: std::collections::BTreeMap<String, u8>,
+    #[serde(default)]
+    pub reference_limits: std::collections::BTreeMap<String, u8>,
     pub video: String,
     pub concurrency: usize,
     pub jik: bool,
@@ -35,6 +37,7 @@ impl Default for Settings {
             llm: String::new(),
             image: "image-2.5-1K".into(),
             image_limits: Default::default(),
+            reference_limits: Default::default(),
             video: "seedance-2.5-flash-480".into(),
             concurrency: 2,
             jik: true,
@@ -72,6 +75,9 @@ pub fn valid_origin(url: &Url) -> bool {
 
 impl Settings {
     pub fn validate(&mut self) -> AppResult<()> {
+        if self.reference_limits.values().any(|limit| *limit > 32) {
+            return Err(AppError::Ai("参考图上限应为 0–32 张".into()));
+        }
         if self
             .image_limits
             .values()

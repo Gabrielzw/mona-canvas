@@ -17,6 +17,8 @@ import { PromptAssistant } from "./PromptAssistant";
 import { VersionStrip } from "./VersionStrip";
 import { OpenSettings, TaskFeedback } from "./TaskFeedback";
 import { currentBatch } from "@/lib/ai";
+import { cardReferences } from "@/lib/cards";
+import { CardMentions } from "./CardMentions";
 
 // Keep controls at screen scale, even when the canvas is zoomed out.
 export function NodeComposer({ deferredNode }: { deferredNode?: string }) {
@@ -53,10 +55,12 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const multi = type === "video" && current === "多参考";
   const slots = NODE_PORTS[type].filter(p => frames ? isFrame(p.id)
     : (type !== "video" || multi) && isReference(p.id));
-  const missing = count > limitCount ? `当前模型每批最多 ${limitCount} 张，请调整数量`
+  const cards = useTasks(s => s.cards);
+  const mentions = cardReferences(node, useCanvasStore(s => s.nodes), useCanvasStore(s => s.edges), cards, defaults);
+  const missing = mentions.warning || (count > limitCount ? `当前模型每批最多 ${limitCount} 张，请调整数量`
     : !data.prompt.trim() && !incoming.some(e => !e.targetHandle || e.targetHandle === "in") ? "请先填写提示词或连接文本"
     : frames && !incoming.some(e => e.targetHandle === "first") ? "请添加首帧"
-    : multi && !connected ? "请添加参考图片、音频或视频" : "";
+    : multi && !connected && !mentions.refs.some(r => r.image) ? "请添加参考图片、音频或视频" : "");
   const panel = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState({ w: 0, h: 0, height: 0 });
   const { x, y, zoom } = useViewport();
@@ -143,6 +147,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       </div>
       {type !== "llm" && <VersionStrip history={history} kind={type} title={data.title} />}
       <References id={id} slots={slots} incoming={inputs} multi={multi} />
+      <CardMentions {...generator} {...mentions}/>
       <textarea id={`prompt-${id}`} aria-label="提示词" className="min-h-20 flex-1 resize-none bg-transparent leading-relaxed outline-none placeholder:text-muted-foreground"
         style={{ fontSize: 13 * font / 100 }} value={data.prompt}
         placeholder={{ image: "描述你想生成的画面，按 / 调用技能...", video: multi ? "例如：让 @Image1 中的人物模仿 @Video1 的动作，跟随 @Audio1 的节奏" : "描述您的修改或生成需求...", llm: "描述你想生成的文本，或用 {{input}} 引用上游内容..." }[type]}

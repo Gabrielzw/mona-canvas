@@ -4,10 +4,15 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { ai, type Output, type ProviderSettings, type Task } from "@/lib/ai";
 import { flushCanvasWithImports } from "@/lib/import-media";
-import { library } from "@/lib/library";
+import { library, type ReferenceCard, type Asset } from "@/lib/library";
 import { useCanvasStore } from "@/stores/canvas";
 
 interface Runtime {
+  cards: ReferenceCard[];
+  globalImages: Asset[];
+  paused: boolean;
+  batchScope?: string[];
+  review?: { project: string; ids: string[] };
   setupNodeId?: string;
   favorites: string[];
   hoverId?: string;
@@ -17,7 +22,7 @@ interface Runtime {
   models: string[];
   chatModels: string[];
 }
-export const useTasks = create<Runtime>(() => ({ tasks: [], outputs: [], models: [], chatModels: [], favorites: [] }));
+export const useTasks = create<Runtime>(() => ({ tasks: [], outputs: [], models: [], chatModels: [], favorites: [], cards: [], globalImages: [], paused: false }));
 
 function report(err: unknown) {
   useCanvasStore.getState().showToast(String(err));
@@ -36,7 +41,16 @@ export function useTaskEvents(projectId: string | null) {
     let disposed = false;
     let loading = true;
     const changed = new Map<string, Task>();
-    useTasks.setState({ tasks: [], outputs: [], favorites: [], hoverId: undefined, setupNodeId: undefined });
+    useTasks.setState({ tasks: [], outputs: [], favorites: [], hoverId: undefined, setupNodeId: undefined, paused: false, batchScope: undefined });
+    void ai.paused(projectId).then(paused => { if (!disposed) useTasks.setState({ paused }); }).catch(report);
+    void library.cards().then(async rows => {
+      if (disposed) return;
+      const cards = rows ?? [];
+      useTasks.setState({ cards, globalImages: [] });
+      if (!cards.some(c => c.images.some(Boolean))) return;
+      const images = await library.list(null);
+      if (!disposed) useTasks.setState({ globalImages: images.filter(a => a.kind === "image") });
+    }).catch(report);
     void library.favorites(projectId).then(favorites => {
       if (!disposed) useTasks.setState({ favorites });
     }).catch(report);
@@ -57,6 +71,10 @@ export function useTaskEvents(projectId: string | null) {
       void loadOutputs(projectId).catch(report);
       const tasks = await ai.tasks(projectId);
       if (disposed) return;
+      const review = useTasks.getState().review;
+      if (review?.project === projectId) {
+        useTasks.setState({batchScope:review.ids,review:undefined});
+      }
       loading = false;
       const known = new Set(tasks.map((t) => t.id));
       useTasks.setState({ tasks: [
@@ -90,11 +108,25 @@ export function useDefaultModel(kind: Exclude<Task["kind"], "frame">) {
 export async function runNode(nodeId: string, downstream = false, members?: string[]) {
   const { projectId, showToast } = useCanvasStore.getState();
   if (!projectId) return;
+  if (members) {
+    if (!members.length) return showToast("组内没有可运行的节点");
+    useTasks.setState({ batchScope: members });
+    return;
+  }
+  if (downstream) {
+    const {nodes, edges} = useCanvasStore.getState();
+    const scope = new Set([nodeId]);
+    for (const id of scope) for (const e of edges) if (e.source === id) scope.add(e.target);
+    if (nodes.filter(n=>scope.has(n.id) && ["llm","image","video","frame"].includes(n.type!)).length > 1) {
+      useTasks.setState({batchScope:[...scope]});
+      return;
+    }
+  }
   try {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (!await flushCanvasWithImports() || useCanvasStore.getState().projectId !== projectId) return;
     useTasks.setState({ setupNodeId: undefined });
-    const count = members ? await ai.group(projectId,members) : await ai.run(projectId, nodeId, downstream);
+    const count = await ai.run(projectId, nodeId, downstream);
     showToast(`已加入 ${count} 个任务`);
   } catch (err) {
     if (/API Key|密钥/i.test(String(err))) useTasks.setState({ setupNodeId: nodeId });

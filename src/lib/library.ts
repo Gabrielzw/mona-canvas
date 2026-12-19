@@ -1,6 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ImportedMedia } from "@/types/canvas";
 
+export interface ReferenceCard {
+  id: string;
+  kind: "角色" | "场景" | "道具" | "画风";
+  name: string;
+  description: string;
+  outfit: string;
+  images: (string | null)[];
+}
+
 export interface Asset {
   id: string;
   name: string;
@@ -14,6 +23,8 @@ export interface Asset {
 }
 
 export const library = {
+  cards: () => invoke<ReferenceCard[]>("list_cards"),
+  saveCard: (card: ReferenceCard) => invoke<void>("save_card", { card }),
   favorites: (projectId: string) => invoke<string[]>("favorite_assets", { projectId }),
   favorite: (projectId: string, id: string, favorite: boolean) => invoke<void>("set_favorite", { projectId, id, favorite }),
   saveAs: (projectId: string, id: string) => invoke<boolean>("save_asset_as", { projectId, id }),

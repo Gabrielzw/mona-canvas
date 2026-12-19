@@ -11,6 +11,9 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Edit {
+    CenterCrop {
+        ratio: f64,
+    },
     Crop {
         rect: [f64; 4],
     },
@@ -114,6 +117,22 @@ fn outline(img: &mut RgbaImage, points: &[[f64; 2]]) -> AppResult<()> {
 }
 
 fn render(mut images: Vec<RgbaImage>, edit: Edit) -> AppResult<(&'static str, Vec<RgbaImage>)> {
+    if let Edit::CenterCrop { ratio } = edit {
+        if images.is_empty() || !(0.1..=10.).contains(&ratio) {
+            return Err(invalid());
+        }
+        let crops = images
+            .into_iter()
+            .map(|img| {
+                let (w, h) = img.dimensions();
+                let width = ((h as f64 * ratio).round() as u32).clamp(1, w);
+                let height = ((w as f64 / ratio).round() as u32).clamp(1, h);
+                imageops::crop_imm(&img, (w - width) / 2, (h - height) / 2, width, height)
+                    .to_image()
+            })
+            .collect();
+        return Ok(("批量裁剪", crops));
+    }
     if let Edit::Join {
         vertical,
         gap,
@@ -189,7 +208,7 @@ fn render(mut images: Vec<RgbaImage>, edit: Edit) -> AppResult<(&'static str, Ve
             outline(&mut img, &points)?;
             Ok(("去背景", vec![img]))
         }
-        Edit::Join { .. } => unreachable!(),
+        Edit::Join { .. } | Edit::CenterCrop { .. } => unreachable!(),
     }
 }
 
@@ -261,6 +280,17 @@ pub fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_crop_centers_each_orientation_independently() {
+        let input = [(7, 3), (4, 8)]
+            .map(|(w, h)| RgbaImage::from_fn(w, h, |x, y| Rgba([x as u8, y as u8, 0, 255])));
+        let (_, images) = render(input.into(), Edit::CenterCrop { ratio: 1. }).unwrap();
+        assert_eq!(images[0].dimensions(), (3, 3));
+        assert_eq!(images[1].dimensions(), (4, 4));
+        assert_eq!(images[0].get_pixel(0, 0).0, [2, 0, 0, 255]);
+        assert_eq!(images[1].get_pixel(0, 0).0, [0, 2, 0, 255]);
+    }
 
     #[test]
     fn uneven_grid_keeps_every_pixel_in_reading_order() {

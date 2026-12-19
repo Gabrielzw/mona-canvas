@@ -128,6 +128,14 @@ function ProviderForm({ initial }: { initial: ProviderInfo }) {
             <datalist id={`models-${kind}`}>
               {(kind === "llm" && s.chatUrl ? chatModels : models).map((id) => <option key={id} value={id} />)}
             </datalist>
+            <span className="mt-2 flex items-center gap-2 text-muted-foreground">参考图上限
+              <select disabled={!s[kind].trim()} className="rounded-lg border bg-card px-2 py-1 text-foreground"
+                value={Math.min(kind === "video" ? 32 : 1, s.referenceLimits?.[s[kind].trim()] ?? (kind === "video" ? 32 : 1))}
+                onChange={e => edit({ referenceLimits: { ...s.referenceLimits, [s[kind].trim()]: Number(e.target.value) } })}>
+                {Array.from({ length: kind === "video" ? 33 : 2 }, (_, n) =>
+                  <option key={n} value={n}>{n ? `${n} 张` : "不支持"}</option>)}
+              </select>
+            </span>
           </label>
         ))}
       </div>
@@ -138,7 +146,7 @@ function ProviderForm({ initial }: { initial: ProviderInfo }) {
           onChange={e => edit({ imageLimits: { ...s.imageLimits, [s.image.trim()]: Number(e.target.value) } })}>
           {[1,2,4,8].map(n => <option key={n} value={n}>{n} 张</option>)}
         </select>
-        每张独立请求，按模型名保存上限。
+        每张独立请求。请按服务商能力填写上限，按模型名保存。
       </label>
       <details>
         <summary className="cursor-pointer text-muted-foreground hover:text-foreground">高级 · 视频端点与响应字段</summary>

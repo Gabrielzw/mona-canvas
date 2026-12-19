@@ -1,3 +1,4 @@
+pub mod cards;
 pub mod projects;
 
 use crate::config::{AppResult, AppSettings, ThemeMode};
@@ -8,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
-const DB_VERSION: i32 = 4;
+const DB_VERSION: i32 = 5;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -176,6 +177,18 @@ impl Database {
                     ) WHERE finished_at IS NULL;
                     CREATE INDEX IF NOT EXISTS idx_asset_file ON assets(project_id,file_path);
                     UPDATE tasks SET progress=-1 WHERE finished_at IS NULL;
+                ",
+                )?;
+            }
+            if version < 5 {
+                tx.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS reference_cards (
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, data TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS paused_projects (
+                        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE
+                    );
                 ",
                 )?;
             }

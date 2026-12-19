@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { catalog, NodeChoices } from "@/components/nodes/NodeChoices";
 import { TemplateDialog } from "@/components/panels/Templates";
+import { StoryPlanner } from "@/components/panels/StoryPlanner";
 import { CanvasTools } from "./CanvasTools";
 import { bounds } from "@/lib/canvas-geometry";
 import { importMediaIntoNewNodes } from "@/lib/import-media";
@@ -103,7 +104,7 @@ export function CanvasDock() {
     >
       {empty && projectId && <div className="pointer-events-auto absolute bottom-[calc(50vh-80px)] flex items-center gap-2 rounded-3xl border bg-card p-3">
         <button className="node-primary" onClick={()=>void handleImportFiles()}><Upload size={14}/>导入素材</button>
-        <button className="version-action" onClick={()=>handleAddNode("text")}>从故事开始</button>
+        <StoryPlanner projectId={projectId} fromStart/>
         <TemplateDialog projectId={projectId} empty/>
       </div>}
       <AnimatePresence>
@@ -157,6 +158,7 @@ export function CanvasDock() {
           <span>节点</span>
         </button>
         {projectId && <TemplateDialog projectId={projectId} />}
+        {projectId && <StoryPlanner projectId={projectId}/>}
         <CanvasTools/>
 
         <DockIconButton

@@ -227,7 +227,7 @@ function CanvasWorkspace() {
 
       <NodeComposer deferredNode={deferredNode} />
       <CanvasTopReadout />
-      <TaskPanel projectId={projectId} />
+      <TaskPanel key={projectId} projectId={projectId} />
       <MediaViewer projectId={projectId} />
       <ImageEditor projectId={projectId}/>
 
