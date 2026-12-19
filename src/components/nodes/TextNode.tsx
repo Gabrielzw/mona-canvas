@@ -1,66 +1,27 @@
-import type { NodeProps } from "@xyflow/react";
-import { Type } from "lucide-react";
-import { memo, useMemo } from "react";
-import { NodeShell } from "@/components/nodes/NodeShell";
-import { NODE_PORTS } from "@/lib/ports";
+import { NodeResizer, type NodeProps } from "@xyflow/react";
+import { memo } from "react";
 import { useCanvasStore } from "@/stores/canvas";
 import type { MonaNode } from "@/types/canvas";
+import { NodeShell } from "./NodeShell";
 
-type TextProps = NodeProps<Extract<MonaNode, { type: "text" }>>;
+type TextProps = NodeProps<Extract<MonaNode, { type: "text" | "note" }>>;
 
-const TEXT_INPUTS = NODE_PORTS.text.filter((p) => p.direction === "input");
-const TEXT_OUTPUTS = NODE_PORTS.text.filter((p) => p.direction === "output");
-
-function extractVars(text: string): string[] {
-  const matches = text.match(/\{\{\s*[\w.-]+\s*\}\}/g);
-  if (!matches) return [];
-  return Array.from(new Set(matches.map((m) => m.replace(/\s+/g, ""))));
-}
-
-export const TextNode = memo(function TextNode({ id, data, selected }: TextProps) {
-  const beginNodeEdit = useCanvasStore((s) => s.beginNodeEdit);
-  const updateNodeData = useCanvasStore((s) => s.updateNodeData);
-  const commitNodeEdit = useCanvasStore((s) => s.commitNodeEdit);
-
-  const variables = useMemo(() => extractVars(data.text || ""), [data.text]);
-
-  return (
-    <NodeShell
-      id={id}
-      title={data.title ?? ""}
-      defaultTitle="文本 / 提示词"
-      icon={<Type className="size-3" />}
-      selected={selected}
-      inputs={TEXT_INPUTS}
-      outputs={TEXT_OUTPUTS}
-      badge="text"
-    >
-      <textarea
-        value={data.text || ""}
-        placeholder="输入提示词或脚本文本，支持 {{input}} 变量拼接..."
-        rows={4}
-        onFocus={() => beginNodeEdit(id)}
-        onChange={(e) => updateNodeData(id, { text: e.target.value })}
-        onBlur={() => commitNodeEdit(id)}
-        className="nodrag nowheel min-h-[84px] w-full resize-y rounded-lg border border-border bg-[var(--card-subtle)] p-2 text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-border-strong"
-      />
-      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-1">
-          {variables.length > 0 ? (
-            variables.map((v) => (
-              <span
-                key={v}
-                className="rounded border border-border-strong bg-accent px-1.5 py-0 font-mono text-[10px] text-foreground"
-              >
-                {v}
-              </span>
-            ))
-          ) : (
-            <span>支持 {"{{input}}"}</span>
-          )}
-        </div>
-        <span className="font-mono tabular-nums">{(data.text || "").length} 字</span>
-      </div>
-    </NodeShell>
-  );
+export const TextNode = memo(function TextNode({ id, data, type, selected }: TextProps) {
+  const state = useCanvasStore.getState;
+  const note = type === "note";
+  const variables = [...new Set(data.text.match(/\{\{\s*[\w.-]+\s*\}\}/g))];
+  return <NodeShell id={id} type={type} title={data.title} selected={selected}>
+    <NodeResizer isVisible={selected} minWidth={180} minHeight={120}
+      onResizeStart={() => state().onNodeResizeStart(id)} onResizeEnd={() => state().onNodeResizeEnd(id)} />
+    <textarea value={data.text} aria-label={note ? "便签内容" : "文本内容"}
+      placeholder={note ? "记录镜头备注、灵感或待办…" : "输入文本，使用 {{input}} 引用上游内容…"}
+      onFocus={() => { state().selectNode(id); state().beginNodeEdit(id); }}
+      onChange={e => state().updateNodeData(id, { text: e.target.value })}
+      onBlur={() => state().commitNodeEdit(id)}
+      className="nodrag nowheel min-h-0 flex-1 resize-none bg-transparent p-4 leading-relaxed outline-none placeholder:opacity-60" />
+    <div className="flex items-center justify-between gap-2 px-4 pb-3 font-mono text-[10px] opacity-60">
+      <span className="truncate">{!note && variables.join(" · ")}</span>
+      <span className="shrink-0">{data.text.length} 字</span>
+    </div>
+  </NodeShell>;
 });

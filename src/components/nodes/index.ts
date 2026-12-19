@@ -1,17 +1,15 @@
 import { AiNode } from "@/components/nodes/AiNode";
 import { GroupNode } from "@/components/nodes/GroupNode";
-import { ImageInputNode } from "@/components/nodes/ImageInputNode";
-import { NoteNode } from "@/components/nodes/NoteNode";
+import { MediaInputNode } from "@/components/nodes/MediaInputNode";
 import { TextNode } from "@/components/nodes/TextNode";
-import { VideoInputNode } from "@/components/nodes/VideoInputNode";
 
 export const nodeTypes = {
   llm: AiNode,
   image: AiNode,
   video: AiNode,
   text: TextNode,
-  imageInput: ImageInputNode,
-  videoInput: VideoInputNode,
-  note: NoteNode,
+  imageInput: MediaInputNode,
+  videoInput: MediaInputNode,
+  note: TextNode,
   group: GroupNode,
 } as const;

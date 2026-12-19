@@ -20,12 +20,13 @@ import { CanvasTopReadout } from "@/components/canvas/CanvasTopReadout";
 import { DropOverlay } from "@/components/canvas/DropOverlay";
 import { edgeTypes } from "@/components/canvas/TypedEdge";
 import { nodeTypes } from "@/components/nodes";
+import { NodeComposer } from "@/components/nodes/NodeComposer";
 import { Button } from "@/components/ui/button";
 import { useCanvasFileDrop } from "@/hooks/useCanvasFileDrop";
 import { useCanvasShortcuts } from "@/hooks/useCanvasShortcuts";
 import { TRANSITION_PANEL } from "@/lib/motion";
 import { alignmentGuides } from "@/lib/canvas-geometry";
-import { validateConnection } from "@/lib/ports";
+import { dropPort, validateConnection } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { useSettingsStore } from "@/stores/settings";
 import type { MonaNode } from "@/types/canvas";
@@ -79,7 +80,7 @@ function CanvasWorkspace() {
       connection.source,
       connection.sourceHandle,
       connection.target,
-      connection.targetHandle,
+      dropPort(currentNodes, connection.source, connection.target, connection.targetHandle),
       currentEdges,
     ).valid;
   }, []);
@@ -109,7 +110,9 @@ function CanvasWorkspace() {
         onEdgesChange={onEdgesChange}
         onNodeDragStart={(_event, node, moving) => onNodeDragStart(node.id, moving.map((n) => n.id))}
         onNodeDragStop={onNodeDragStop}
-        onConnect={onConnect}
+        onConnect={connection => onConnect({
+          ...connection, targetHandle: dropPort(nodes, connection.source, connection.target, connection.targetHandle) ?? null,
+        })}
         onConnectEnd={(_event, connectionState: FinalConnectionState) => {
           if (connectionState.isValid === false) {
             const currentNodes = useCanvasStore.getState().nodes;
@@ -130,7 +133,7 @@ function CanvasWorkspace() {
                 source.id,
                 sourceHandle.id,
                 target.id,
-                targetHandle.id,
+                dropPort(currentNodes, source.id, target.id, targetHandle.id),
                 useCanvasStore.getState().edges,
               );
               if (check.reason) showToast(check.reason);
@@ -171,6 +174,7 @@ function CanvasWorkspace() {
         )}
       </ReactFlow>
 
+      <NodeComposer />
       <CanvasTopReadout />
       <TaskPanel projectId={projectId} />
 

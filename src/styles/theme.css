@@ -125,6 +125,8 @@
 
   /* Canvas surface */
   --canvas-bg: #f3f3f4;
+  --node-surface: var(--card);
+  --composer-surface: var(--popover);
   --card-subtle: #f5f5f6;
   --grid-dot: rgba(20, 20, 22, 0.16);
   --shadow-node: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.09);
@@ -179,7 +181,9 @@
   --glass-thin-bg: rgb(21 21 21 / 0.5);
 
   /* Canvas surface */
-  --canvas-bg: #101011;
+  --canvas-bg: #0b0b0b;
+  --node-surface: #262626;
+  --composer-surface: #202020;
   --card-subtle: #161618;
   --grid-dot: rgba(255, 255, 255, 0.095);
   --shadow-node: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px -16px rgba(0, 0, 0, 0.65);
@@ -345,32 +349,6 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
   padding: 0 !important;
 }
 
-/* Keep the open port menu above adjacent node stacking contexts. */
-.react-flow__node:has([data-quick-menu="true"]) {
-  z-index: 2000 !important;
-}
-
-.react-flow__handle {
-  width: 24px !important;
-  height: 24px !important;
-  min-width: 24px;
-  min-height: 24px;
-  border-radius: 9999px !important;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: crosshair;
-  transition: opacity 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
-}
-
-.react-flow__handle-left {
-  left: -21px !important;
-}
-
-.react-flow__handle-right {
-  right: -21px !important;
-}
-
 .react-flow__selection {
   background: var(--accent) !important;
   border: 1px solid var(--ring) !important;
@@ -411,3 +389,85 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
 .react-flow__node-group :is(.group-header, .react-flow__resize-control) {
   pointer-events: auto;
 }
+
+/* Canvas cards stay in flow coordinates; only the selected editor is screen-sized. */
+.canvas-node {
+  @apply relative w-full rounded-2xl border border-border-strong text-card-foreground;
+  background: var(--node-surface);
+  box-shadow: var(--shadow-node);
+}
+.canvas-node:is(:hover, [data-selected="true"], :focus-within) {
+  border-color: color-mix(in srgb, var(--foreground) 56%, transparent);
+}
+.node-heading {
+  @apply absolute bottom-full left-0 flex h-7 w-full cursor-grab items-center gap-1 px-0.5 font-display text-sm font-semibold text-foreground;
+}
+.heading-action {
+  @apply flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0;
+}
+.canvas-node:is(:hover,:focus-within) .heading-action, .heading-action:focus-visible { opacity: 1; }
+.react-flow__node-group .canvas-node {
+  background: var(--group-bg);
+  border-style: dashed;
+  box-shadow: none;
+}
+.react-flow__node-group .node-heading { height: 36px; }
+.react-flow__node-note .canvas-node, .react-flow__node-text .canvas-node {
+  @apply flex h-full min-h-[120px] flex-col;
+}
+.react-flow__node-note .canvas-node { background: var(--note-bg); color: var(--note-text); }
+.react-flow__node-text:not([style*="height:"]) .canvas-node { height: 202px; }
+.react-flow__node .react-flow__handle {
+  @apply flex size-5 items-center justify-center rounded-full border border-foreground bg-canvas text-foreground;
+  cursor: crosshair;
+  opacity: 0;
+}
+.react-flow__node .react-flow__handle-left { left: -18px; }
+.react-flow__node .react-flow__handle-right { right: -18px; }
+.react-flow__handle::before { content: ""; position: absolute; inset: -5px -10px; }
+.canvas-node:is(:hover,[data-selected="true"]) .react-flow__handle[data-extra="false"],
+.react-flow__node .react-flow__handle[data-active="true"] { opacity: 1; }
+.react-flow__node .react-flow__handle[data-extra="true"][data-active="false"] { pointer-events: none; }
+.react-flow__node .react-flow__handle[data-reference="true"] { visibility: hidden; pointer-events: none; }
+.react-flow__node .react-flow__handle:is(:hover,.valid) { @apply bg-primary text-primary-foreground; }
+.node-empty {
+  @apply flex min-h-40 w-full flex-col items-center justify-center gap-3 text-center text-xs text-muted-foreground select-none;
+  max-height: 390px;
+}
+.node-primary {
+  @apply inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full bg-primary px-2.5 text-xs font-medium whitespace-nowrap text-primary-foreground hover:opacity-85 disabled:opacity-50;
+}
+.node-preview {
+  @apply relative flex max-h-[460px] min-h-24 w-full items-center justify-center overflow-hidden bg-media text-media-foreground;
+  border-radius: inherit;
+}
+.node-preview img { @apply absolute inset-0 size-full object-contain; }
+.media-replace {
+  @apply absolute top-2 right-2 flex cursor-pointer items-center gap-1 rounded-full bg-media/75 px-2 py-1 text-[11px] opacity-0;
+}
+.node-preview:hover .media-replace, .media-replace:focus-visible { opacity: 1; }
+.node-composer, .node-popover {
+  @apply rounded-2xl border border-border-strong p-3 text-[13px] text-popover-foreground;
+  background: var(--composer-surface);
+  box-shadow: var(--shadow-float);
+}
+.node-popover {
+  @apply z-50 overflow-y-auto;
+  max-height: min(65vh, var(--radix-popover-content-available-height, 65vh));
+}
+.node-choice {
+  @apply flex h-11 w-full cursor-pointer items-center gap-4 rounded-lg px-3 text-sm font-medium hover:bg-accent disabled:cursor-default disabled:opacity-40;
+}
+.node-composer { @apply absolute z-10 flex min-h-[198px] flex-col; }
+.composer-tools { @apply mb-2 flex h-5 items-center text-xs text-muted-foreground; }
+.composer-tools button, .composer-trigger, .composer-run {
+  @apply inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2 hover:bg-accent disabled:cursor-default disabled:opacity-35;
+}
+.composer-tools button { @apply size-7 p-0 hover:text-foreground; }
+.composer-trigger { @apply max-w-48 whitespace-nowrap; }
+.composer-run { @apply size-8 bg-primary text-primary-foreground hover:bg-primary/85; }
+.node-segments { @apply flex items-center rounded-lg bg-accent p-1; }
+.node-segments button { @apply min-h-7 flex-1 cursor-pointer rounded-lg text-[11px] text-muted-foreground hover:text-foreground; }
+.node-segments button[aria-pressed="true"] { @apply bg-foreground/10 text-foreground; }
+.node-field { @apply rounded-lg border border-border bg-accent px-3 py-2 text-xs outline-none focus:border-ring; }
+.reference-slot { @apply flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-dashed border-ring px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground; }

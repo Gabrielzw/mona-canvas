@@ -15,7 +15,7 @@ import {
   serializeCanvasJson,
 } from "@/lib/canvas-schema";
 import { groupMembers } from "@/lib/canvas-geometry";
-import { createNode } from "@/lib/node-factory";
+import { aspectRatio, createNode, mediaWidth, numberTitle } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport } from "@/lib/ipc";
 import { arePortsCompatible, NODE_PORTS, validateConnection } from "@/lib/ports";
 import { useProjectStore } from "@/stores/project";
@@ -120,7 +120,10 @@ interface CanvasState {
 
   // Discrete mutations
   addNodes: (newNodes: MonaNode[]) => void;
-  addConnectedNode: (anchorNodeId: string, anchorPort: PortDef, targetType: MonaNodeType) => void;
+  addConnectedNode: (anchorNodeId: string, anchorPort: PortDef, target: MonaNodeType | MonaNode) => void;
+  setMediaNode: (id: string, replacement: MonaNode) => void;
+  disconnect: (edgeId: string) => void;
+  selectNode: (id: string) => void;
   deleteSelected: () => void;
   deleteNodeById: (id: string) => void;
   beginNodeEdit: (id: string) => void;
@@ -211,6 +214,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setInteractionMode: (interactionMode) => set({ interactionMode }),
   toggleMinimap: () => set((s) => ({ showMinimap: !s.showMinimap })),
   selectAll: () => set((state) => ({ nodes: state.nodes.map((node) => ({ ...node, selected: true })) })),
+  selectNode: (id) => set(({ nodes, edges }) => ({
+    nodes: nodes.map(n => !!n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }),
+    edges: edges.map(e => e.selected ? { ...e, selected: false } : e),
+  })),
   clearSelection: () =>
     set((state) => ({
       nodes: state.nodes.map((node) => ({ ...node, selected: false })),
@@ -390,7 +397,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const { nodes, edges, past } = get();
     const snap = cloneGraphSnapshot(nodes, edges);
     const deselected = nodes.map((n) => (n.selected ? { ...n, selected: false } : n));
-    const added = newNodes.map((n) => ({ ...n, selected: true }));
+    const added: MonaNode[] = [];
+    for (const n of newNodes) added.push({ ...numberTitle(n, [...nodes, ...added]), selected: true });
     set({
       nodes: [...deselected, ...added],
       past: pushPast(past, snap),
@@ -399,21 +407,50 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().scheduleSave();
   },
 
-  addConnectedNode: (anchorNodeId, anchorPort, targetType) => {
+  disconnect: (edgeId) => {
+    const { nodes, edges, past } = get();
+    if (!edges.some(e => e.id === edgeId)) return;
+    set({ edges: edges.filter(e => e.id !== edgeId), past: pushPast(past, cloneGraphSnapshot(nodes, edges)), future: [] });
+    get().scheduleSave();
+  },
+
+  // Upload and generation share a card, but the execution graph distinguishes
+  // an asset source from a job. Keep its identity and every outgoing edge.
+  setMediaNode: (id, replacement) => {
+    const { nodes, edges, past } = get();
+    const before = nodes.find(n => n.id === id);
+    if (!before || !before.type || !replacement.type ||
+        !["image", "video", "imageInput", "videoInput"].includes(before.type) ||
+        before.type.replace("Input", "") !== replacement.type.replace("Input", "")) return;
+    if (replacement.type.endsWith("Input") && edges.some(e => e.target === id)) {
+      get().showToast("请先断开上游连线，或在下方添加参考图");
+      return;
+    }
+    const next = { ...replacement, id, position: before.position, style: before.style,
+      selected: before.selected, data: { ...replacement.data, title: before.data.title } } as MonaNode;
+    set({ nodes: nodes.map(n => n.id === id ? next : n), past: pushPast(past, cloneGraphSnapshot(nodes, edges)), future: [] });
+    get().scheduleSave();
+  },
+
+  addConnectedNode: (anchorNodeId, anchorPort, candidate) => {
     const { nodes, edges, past } = get();
     const anchor = nodes.find((n) => n.id === anchorNodeId);
     if (!anchor) return;
 
+    const targetType = typeof candidate === "string" ? candidate : candidate.type;
+    if (!targetType) return;
     const oppositeDir = anchorPort.direction === "output" ? "input" : "output";
     const matchingPort = NODE_PORTS[targetType].find((p) =>
       p.direction === oppositeDir && arePortsCompatible(p.type, anchorPort.type));
     if (!matchingPort) return;
 
-    const offsetX = anchorPort.direction === "output" ? 420 : -420;
-    const newNode = createNode(targetType, {
-      x: anchor.position.x + offsetX,
-      y: anchor.position.y,
-    });
+    const attaching = typeof candidate !== "string";
+    const newNode = attaching ? { ...candidate } : numberTitle(createNode(targetType, anchor.position), nodes);
+    const offsetX = anchorPort.direction === "output" ? Number(anchor.style?.width) + 128 : -Number(newNode.style?.width) - 128;
+    const x = anchor.position.x + (offsetX || (anchorPort.direction === "output" ? 420 : -420));
+    let y = anchor.position.y;
+    while (nodes.some(n => Math.abs(n.position.x - x) < 100 && Math.abs(n.position.y - y) < 230)) y += 266;
+    newNode.position = { x, y };
 
     const source = anchorPort.direction === "output" ? anchorNodeId : newNode.id;
     const sourceHandle = anchorPort.direction === "output" ? anchorPort.id : matchingPort.id;
@@ -422,7 +459,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     const snap = cloneGraphSnapshot(nodes, edges);
     const deselected = nodes.map((n) => (n.selected ? { ...n, selected: false } : n));
-    const nextNodes: MonaNode[] = [...deselected, { ...newNode, selected: true }];
+    const nextNodes: MonaNode[] = [...(attaching ? nodes : deselected), { ...newNode, selected: !attaching }];
     const check = validateConnection(nextNodes, source, sourceHandle, target, targetHandle, edges);
     if (!check.valid) {
       if (check.reason) get().showToast(check.reason);
@@ -494,9 +531,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const { nodes, edges, past } = get();
     if (!nodes.some((node) => node.id === id)) return;
     const snap = recordHistory ? cloneGraphSnapshot(nodes, edges) : null;
-    const nextNodes = nodes.map((node) =>
-      node.id === id ? ({ ...node, data: { ...node.data, ...patch } } as MonaNode) : node,
-    );
+    const nextNodes = nodes.map((node) => {
+      if (node.id !== id) return node;
+      const next = { ...node, data: { ...node.data, ...patch } } as MonaNode;
+      if (typeof patch.size === "string" && (node.type === "image" || node.type === "video")) {
+        const ratio = aspectRatio(patch.size) ?? (node.type === "video" ? 16 / 9 : 1);
+        next.style = { ...node.style, width: mediaWidth(ratio) };
+      }
+      return next;
+    });
     set({
       nodes: nextNodes,
       ...(snap ? { past: pushPast(past, snap), future: [] } : {}),

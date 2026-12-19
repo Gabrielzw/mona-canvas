@@ -42,8 +42,6 @@ export function TaskPanel({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
   const tasks = useTasks((s) => s.tasks);
-  const models = useTasks((s) => s.models);
-  const chat = useTasks((s) => s.defaults?.chatUrl ? s.chatModels : s.models);
   const pending = tasks.filter((t) => !t.finishedAt).length;
   const source = useCanvasStore((s) => s.nodes.find((n) => n.selected && (n.type === "text" || n.type === "imageInput"))?.id);
   useEffect(() => {
@@ -54,9 +52,6 @@ export function TaskPanel({ projectId }: { projectId: string }) {
   }, [open, pending]);
   return (
     <>
-      <datalist id="ratios">{["16:9","9:16","1:1","4:3","3:4","21:9"].map((r) => <option key={r}>{r}</option>)}</datalist>
-      <datalist id="media-models">{models.map((m) => <option key={m}>{m}</option>)}</datalist>
-      <datalist id="chat-models">{chat.map((m) => <option key={m}>{m}</option>)}</datalist>
       <div className="absolute top-4 right-4 z-20 flex gap-2">
         {source && <Button size="sm" variant="outline" className="surface-glass rounded-full text-xs" onClick={() => void runNode(source, true)}>运行下游</Button>}
         <Button size="sm" variant="outline" className="surface-glass rounded-full text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>

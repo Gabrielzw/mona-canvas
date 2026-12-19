@@ -8,6 +8,29 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+export const nodeLabels = {
+  llm: "文本生成", text: "文本", image: "图片", imageInput: "图片",
+  video: "视频", videoInput: "视频", note: "便签", group: "分组",
+};
+
+export function aspectRatio(size: string) {
+  const [w, h] = size.split(/[:x×]/).map(Number);
+  return w > 0 && h > 0 && Number.isFinite(w / h) ? w / h : undefined;
+}
+
+export function mediaWidth(ratio: number) {
+  return 2 + Math.round(200 * Math.max(1, Math.min(2.33, ratio)));
+}
+
+export function numberTitle(node: MonaNode, nodes: MonaNode[]) {
+  const label = nodeLabels[node.type!];
+  if (node.data.title !== label || node.data.assetId) return node;
+  const titles = new Set(nodes.map(n => n.data.title));
+  let index = 1;
+  while (titles.has(label + index)) index++;
+  return { ...node, data: { ...node.data, title: label + index } } as MonaNode;
+}
+
 export function createNode(type: MonaNodeType, position: XYPosition): MonaNode {
   const pos = { x: Math.round(position.x), y: Math.round(position.y) };
   switch (type) {
@@ -15,10 +38,10 @@ export function createNode(type: MonaNodeType, position: XYPosition): MonaNode {
     case "image":
     case "video":
       return {
-        id: makeId(type), type, position: pos, style: { width: 316 },
+        id: makeId(type), type, position: pos, style: { width: { llm: 300, image: 202, video: 358 }[type] },
         data: {
-          title: { llm: "文本生成", image: "图片生成", video: "视频生成" }[type],
-          model: "", prompt: "", temperature: "0.7", duration: "5", size: type === "video" ? "16:9" : "",
+          title: nodeLabels[type],
+          model: "", prompt: "", temperature: "0.7", duration: "5", size: type === "video" ? "16:9" : type === "image" ? "1:1" : "",
         },
       };
     case "text":
@@ -26,31 +49,31 @@ export function createNode(type: MonaNodeType, position: XYPosition): MonaNode {
         id: makeId("txt"),
         type: "text",
         position: pos,
-        style: { width: 280 },
-        data: { title: "文本 / 提示词", text: "" },
+        style: { width: 300 },
+        data: { title: "文本", text: "" },
       };
     case "imageInput":
       return {
         id: makeId("img"),
         type: "imageInput",
         position: pos,
-        style: { width: 280 },
-        data: { title: "图片输入" },
+        style: { width: 202 },
+        data: { title: "图片" },
       };
     case "videoInput":
       return {
         id: makeId("vid"),
         type: "videoInput",
         position: pos,
-        style: { width: 300 },
-        data: { title: "视频输入" },
+        style: { width: 358 },
+        data: { title: "视频" },
       };
     case "note":
       return {
         id: makeId("note"),
         type: "note",
         position: pos,
-        style: { width: 240 },
+        style: { width: 240, height: 160 },
         data: { title: "便签", text: "" },
       };
     case "group":
@@ -72,7 +95,7 @@ export function createMediaNode(media: ImportedMedia, position: XYPosition): Mon
       id: makeId("img"),
       type: "imageInput",
       position: pos,
-      style: { width: 280 },
+      style: { width: 202 },
       data: {
         title: media.name.replace(/\.[^.]+$/, "") || "图片输入",
         assetId: media.assetId,
@@ -89,7 +112,7 @@ export function createMediaNode(media: ImportedMedia, position: XYPosition): Mon
     id: makeId("vid"),
     type: "videoInput",
     position: pos,
-    style: { width: 300 },
+    style: { width: 358 },
     data: {
       title: media.name.replace(/\.[^.]+$/, "") || "视频输入",
       assetId: media.assetId,

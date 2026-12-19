@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseCanvasJson, parseViewportJson, serializeCanvasJson } from "@/lib/canvas-schema";
 import { createNode } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport, importProjectMedia, saveAssetThumbnail } from "@/lib/ipc";
-import { flushCanvasWithImports, importMediaIntoNewNodes } from "@/lib/import-media";
+import { attachReference, flushCanvasWithImports, importMediaIntoExistingNode, importMediaIntoNewNodes } from "@/lib/import-media";
 import { queuePoster } from "@/lib/video-thumb";
-import { validateConnection } from "@/lib/ports";
+import { dropPort, validateConnection } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import type { ImportedMedia, MonaNode, ProjectDetail } from "@/types/canvas";
 
@@ -68,6 +68,16 @@ it("routes quick-add to image inputs and keeps video reference modes exclusive",
   expect(state().nodes).toHaveLength(2);
 });
 
+it("routes shared handles by source type, leaving explicit frame ports and invalid inputs alone", () => {
+  const image = createNode("imageInput", pos);
+  const video = createNode("video", pos);
+  const nodes = [image, video, text];
+  expect(dropPort(nodes, image.id, video.id, "in")).toBe("reference");
+  expect(dropPort(nodes, image.id, video.id, "last")).toBe("last");
+  expect(dropPort(nodes, text.id, video.id, "in")).toBe("in");
+  expect(dropPort(nodes, image.id, text.id, "in")).toBe("in");
+});
+
 it("serializes writes, draining changes made while a close/save barrier waits", async () => {
   let release!: (value: string) => void;
   vi.mocked(saveProjectCanvas).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
@@ -83,6 +93,54 @@ it("serializes writes, draining changes made while a close/save barrier waits", 
   expect(saveProjectCanvas).toHaveBeenCalledTimes(2);
   expect(vi.mocked(saveProjectCanvas).mock.calls[1][0].canvasJson).toContain("latest");
   expect(state().saveStatus).toBe("saved");
+});
+
+const picture: ImportedMedia = {
+  kind: "image", name: "image.png", filePath: "image.png", assetId: "asset",
+  thumbPath: "thumb.png", width: 720, height: 480, sizeBytes: 120,
+};
+
+it("keeps outgoing edges when uploading into an empty generator and restores the job on undo", async () => {
+  const image = createNode("image", pos);
+  const video = createNode("video", pos);
+  load("A", [image, video]);
+  state().onConnect({ source: image.id, sourceHandle: "out", target: video.id, targetHandle: "first" });
+  vi.mocked(importProjectMedia).mockResolvedValueOnce(picture);
+  await importMediaIntoExistingNode("A", image.id, "image", "image.png");
+  expect(state().nodes[0]).toMatchObject({ type: "imageInput", id: image.id, data: { assetId: "asset" } });
+  expect(state().edges[0].source).toBe(image.id);
+  state().undo();
+  expect(state().nodes[0]).toEqual(image);
+  expect(state().edges).toHaveLength(1);
+});
+
+it("attaches a reference in one undo step and does not replace an occupied target", async () => {
+  const video = createNode("video", pos);
+  load("A", [video]);
+  state().selectNode(video.id);
+  const port = { id: "reference", label: "参考图", type: "image", direction: "input" } as const;
+  vi.mocked(importProjectMedia).mockResolvedValue(picture);
+  await attachReference("A", video.id, port, "image.png");
+  await attachReference("A", video.id, port, "another.png");
+  expect(state().nodes).toHaveLength(2);
+  expect(state().nodes[0].selected).toBe(true);
+  expect(state().edges[0]).toMatchObject({ target: video.id, targetHandle: "reference", source: state().nodes[1].id });
+  state().disconnect(state().edges[0].id);
+  expect(state().edges).toHaveLength(0);
+  state().undo();
+  expect(state().edges).toHaveLength(1);
+  state().undo();
+  expect(state().nodes).toEqual([video]);
+  expect(state().edges).toHaveLength(0);
+});
+
+it("updates aspect and geometry together without mutating prior snapshots", () => {
+  const video = createNode("video", pos);
+  load("A", [video]);
+  state().updateNodeData(video.id, { size: "9:16" }, { recordHistory: true });
+  expect(Number(state().nodes[0].style?.width)).toBeLessThan(Number(video.style?.width));
+  state().undo();
+  expect(state().nodes[0]).toEqual(video);
 });
 
 it("blocks navigation on failure and retries before leaving", async () => {

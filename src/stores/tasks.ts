@@ -57,15 +57,26 @@ export function useTaskEvents(projectId: string | null) {
       ] });
       changed.clear();
     }).catch(report);
-    void ai.settings().then(({ settings }) => {
-      if (!disposed) useTasks.setState({ defaults: settings });
-    }).catch(report);
     return () => {
       disposed = true;
       ++version;
       void listener.then((off) => off(), () => {});
     };
   }, [projectId]);
+}
+
+// Load the provider used by the editor only when a generator is selected.
+export function useDefaultModel(kind: Task["kind"]) {
+  const defaults = useTasks(s => s.defaults);
+  useEffect(() => {
+    if (defaults) return;
+    let active = true;
+    void ai.settings().then(({ settings }) => {
+      if (active) useTasks.setState({ defaults: settings });
+    }).catch(report);
+    return () => { active = false; };
+  }, [defaults]);
+  return defaults?.[kind];
 }
 
 export async function runNode(nodeId: string, downstream = false) {

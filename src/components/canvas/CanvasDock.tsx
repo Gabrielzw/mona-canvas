@@ -1,25 +1,19 @@
 import { useReactFlow, useViewport } from "@xyflow/react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BoxSelect,
-  Bot,
-  Clapperboard,
-  ImagePlus,
-  Film,
   Hand,
-  Image as ImageIcon,
   Map as MapIcon,
   Maximize2,
   Minus,
   MousePointer2,
   Plus,
   Redo2,
-  StickyNote,
-  Type,
   Undo2,
   Upload,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { catalog, NodeChoices } from "@/components/nodes/NodeChoices";
+import { bounds } from "@/lib/canvas-geometry";
 import { importMediaIntoNewNodes } from "@/lib/import-media";
 import { pickMediaFiles } from "@/lib/ipc";
 import { TRANSITION_PANEL } from "@/lib/motion";
@@ -28,61 +22,8 @@ import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/stores/canvas";
 import type { MonaNodeType } from "@/types/canvas";
 
-const ADDABLE_NODES: {
-  type: MonaNodeType;
-  label: string;
-  desc: string;
-  badge: string;
-  icon: typeof Type;
-}[] = [
-  {
-    type: "text",
-    label: "文本 / 提示词",
-    desc: "支持 {{input}} 变量拼接",
-    badge: "text",
-    icon: Type,
-  },
-  {
-    type: "imageInput",
-    label: "图片输入 / 参考图",
-    desc: "导入本地图与缩略图预览",
-    badge: "image",
-    icon: ImageIcon,
-  },
-  {
-    type: "videoInput",
-    label: "视频输入",
-    desc: "封面帧预览与按需播放",
-    badge: "video",
-    icon: Film,
-  },
-  {
-    type: "llm", label: "文本生成", desc: "扩写脚本、拆解分镜或看图写词", badge: "LLM", icon: Bot,
-  },
-  {
-    type: "image", label: "图片生成", desc: "按提示词与参考图生成画面", badge: "AI", icon: ImagePlus,
-  },
-  {
-    type: "video", label: "视频生成", desc: "文生视频、参考图或首尾帧", badge: "AI", icon: Clapperboard,
-  },
-  {
-    type: "note",
-    label: "便签",
-    desc: "标注说明与镜头笔记",
-    badge: "note",
-    icon: StickyNote,
-  },
-  {
-    type: "group",
-    label: "分组框",
-    desc: "可调整大小的画布区域",
-    badge: "group",
-    icon: BoxSelect,
-  },
-];
-
 export function CanvasDock() {
-  const { zoomIn, zoomOut, fitView, screenToFlowPosition } = useReactFlow();
+  const { zoomIn, zoomOut, fitView, screenToFlowPosition, setCenter } = useReactFlow();
   const { zoom } = useViewport();
 
   const projectId = useCanvasStore((s) => s.projectId);
@@ -118,12 +59,7 @@ export function CanvasDock() {
   }, [menuOpen]);
 
   const getViewportCenter = () => {
-    const jitterX = Math.round((Math.random() - 0.5) * 48);
-    const jitterY = Math.round((Math.random() - 0.5) * 48);
-    return screenToFlowPosition({
-      x: window.innerWidth / 2 + jitterX,
-      y: window.innerHeight / 2 + jitterY,
-    });
+    return screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
   };
 
   const handleAddNode = (type: MonaNodeType) => {
@@ -131,6 +67,17 @@ export function CanvasDock() {
     const node = createNode(type, pos);
     node.position.x -= Number(node.style?.width ?? 280) / 2;
     node.position.y -= Number(node.style?.height ?? 220) / 2;
+    const others = useCanvasStore.getState().nodes;
+    const { width, height } = bounds(node);
+    for (const other of others.map(bounds).sort((a,b) => a.x - b.x)) {
+      if (node.position.x < other.x + other.width + 90 && node.position.x + width + 90 > other.x &&
+          node.position.y < other.y + other.height + 45 && node.position.y + height + 45 > other.y) {
+        node.position.x = other.x + other.width + 128;
+      }
+    }
+    if (node.position.x + width > pos.x + window.innerWidth / (2 * zoom) - 48) {
+      void setCenter(node.position.x + width / 2, pos.y, { zoom });
+    }
     addNodes([node]);
     setMenuOpen(false);
   };
@@ -158,44 +105,12 @@ export function CanvasDock() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={TRANSITION_PANEL}
-            className="surface-glass pointer-events-auto max-h-[calc(100vh-150px)] w-[360px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-2xl p-3"
+            className="node-popover pointer-events-auto w-[280px]"
           >
-            <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-xs font-semibold text-foreground">添加节点到画布</span>
-              <span className="font-mono text-[10px] text-muted-foreground">强类型端口校验</span>
-            </div>
-            <div className="grid grid-cols-1 gap-1">
-              {ADDABLE_NODES.map(({ type, label, desc, badge, icon: Icon }) => (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => handleAddNode(type)}
-                  className="flex items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors hover:border-border-strong hover:bg-accent"
-                >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-card text-foreground">
-                    <Icon className="size-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-medium text-foreground">{label}</span>
-                      <span className="rounded-full border border-border bg-muted px-1.5 py-0 font-mono text-[9.5px] text-muted-foreground">
-                        {badge}
-                      </span>
-                    </div>
-                    <div className="truncate text-[11px] text-muted-foreground">{desc}</div>
-                  </div>
-                </button>
-              ))}
-            </div>
+            <div className="mb-2 px-2 text-muted-foreground">添加节点</div>
+            <NodeChoices choices={catalog} onChoose={handleAddNode} />
             <div className="mt-2 border-t border-border pt-2">
-              <button
-                type="button"
-                onClick={() => void handleImportFiles()}
-                className="flex w-full items-center justify-center gap-1.5 rounded-full border border-border-strong bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
-                <Upload className="size-3.5" />
-                从本地导入图片 / 视频（支持直接拖拽到画布）
-              </button>
+              <button onClick={handleImportFiles} className="node-choice"><Upload size={16} />上传</button>
             </div>
           </motion.div>
         )}

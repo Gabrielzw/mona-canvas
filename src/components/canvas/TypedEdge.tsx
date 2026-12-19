@@ -1,6 +1,6 @@
 import { BaseEdge, getBezierPath, type EdgeProps } from "@xyflow/react";
 import { memo } from "react";
-import { getEdgeColorVar } from "@/lib/ports";
+import { getEdgeColorVar, handleOffset } from "@/lib/ports";
 import type { MonaEdge } from "@/types/canvas";
 
 export const TypedEdge = memo(function TypedEdge({
@@ -9,16 +9,17 @@ export const TypedEdge = memo(function TypedEdge({
   sourceY,
   targetX,
   targetY,
+  targetHandleId,
   sourcePosition,
   targetPosition,
   data,
   selected,
 }: EdgeProps<MonaEdge>) {
   const [edgePath] = getBezierPath({
-    sourceX,
+    sourceX: sourceX - 27,
     sourceY,
-    targetX,
-    targetY,
+    targetX: targetX + 27,
+    targetY: targetY - handleOffset(targetHandleId),
     sourcePosition,
     targetPosition,
   });

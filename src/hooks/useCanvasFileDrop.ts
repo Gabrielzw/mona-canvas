@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { importMediaIntoNewNodes } from "@/lib/import-media";
 import { isDesktopRuntime } from "@/lib/ipc";
 import { useCanvasStore } from "@/stores/canvas";
+import { useTasks } from "@/stores/tasks";
 
 export function useCanvasFileDrop() {
   const { screenToFlowPosition } = useReactFlow();
@@ -34,8 +35,11 @@ export function useCanvasFileDrop() {
           const nodeId = document.elementFromPoint(point.x, point.y)
             ?.closest<HTMLElement>(".react-flow__node")?.dataset.id;
           const node = useCanvasStore.getState().nodes.find((item) => item.id === nodeId);
-          const target = node && (node.type === "imageInput" || node.type === "videoInput") && !node.data.filePath
-            ? { id: node.id, kind: node.type === "imageInput" ? "image" as const : "video" as const }
+          const runtime = useTasks.getState();
+          const target = node && (node.type === "imageInput" || node.type === "videoInput" ||
+            node.type === "image" || node.type === "video") && !node.data.filePath &&
+            !runtime.outputs.some(o => o.nodeId === node.id) && !runtime.tasks.some(t => t.nodeId === node.id && !t.finishedAt)
+            ? { id: node.id, kind: node.type.startsWith("image") ? "image" as const : "video" as const }
             : undefined;
           setImports((n) => n + 1);
           void importMediaIntoNewNodes(projectId, payload.paths, flowPos, target)

@@ -3,6 +3,21 @@ import type { MonaEdge, MonaNode, MonaNodeType, PortDef, PortType } from "@/type
 const prompt: PortDef = { id: "in", label: "提示词", type: "text", direction: "input" };
 const reference: PortDef = { id: "reference", label: "参考图", type: "image", direction: "input" };
 
+// Extra drop targets fan out only during connections. Resting edges share the center.
+export function handleOffset(id?: string | null) {
+  return id ? { first: -34, last: 34 }[id] ?? 0 : 0;
+}
+
+// The single visible input accepts either a prompt or a reference. Resolve the
+// gesture before validation; the saved graph always uses a concrete typed port.
+export function dropPort(nodes: MonaNode[], source: string, target: string, handle?: string | null) {
+  if (handle !== "in") return handle;
+  const src = nodes.find(n => n.id === source);
+  const dst = nodes.find(n => n.id === target);
+  return getPortDef(src?.type, "out", "output")?.type === "image" &&
+    getPortDef(dst?.type, "reference", "input") ? "reference" : handle;
+}
+
 export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
   llm: [prompt, reference, { id: "out", label: "文本", type: "text", direction: "output" }],
   image: [prompt, reference, { id: "out", label: "图片", type: "image", direction: "output" }],

@@ -58,6 +58,7 @@ function ProviderForm({ initial }: { initial: ProviderInfo }) {
     try {
       if (action === "save") {
         const info = await ai.save(s, key, chatKey);
+        useTasks.setState({ defaults: info.settings });
         setSaved(info);
         set(info.settings);
         setKey(null);

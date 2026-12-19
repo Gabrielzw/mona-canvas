@@ -2,7 +2,7 @@ import type { XYPosition } from "@xyflow/react";
 import { importProjectMedia } from "@/lib/ipc";
 import { createMediaNode } from "@/lib/node-factory";
 import { useCanvasStore } from "@/stores/canvas";
-import type { MonaNode } from "@/types/canvas";
+import type { MonaNode, PortDef } from "@/types/canvas";
 
 type Target = { id: string; kind: "image" | "video" };
 const pending = new Set<Promise<void>>();
@@ -34,7 +34,7 @@ async function importBatch(projectId: string, paths: string[], origin: XYPositio
     const ticket = Symbol();
     const original = slot && state().nodes.find((n) => n.id === slot.id);
     if (slot) {
-      if (!original || original.type !== `${slot.kind}Input`) return;
+      if (!original || (original.type !== `${slot.kind}Input` && original.type !== slot.kind)) return;
       replacements.set(slot.id, ticket);
     }
     try {
@@ -46,11 +46,14 @@ async function importBatch(projectId: string, paths: string[], origin: XYPositio
       });
       if (slot) {
         const current = state().nodes.find((n) => n.id === slot.id);
-        if (replacements.get(slot.id) !== ticket || !current || current.data.assetId !== original?.data.assetId) continue;
-        state().updateNodeData(slot.id, {
-          ...node.data, title: current.data.title, durationSec: undefined,
-        }, { recordHistory: true });
-        replaced = true;
+        if (replacements.get(slot.id) !== ticket || !current || current.type !== original?.type ||
+            current.data.assetId !== original?.data.assetId) continue;
+        if (current.type === slot.kind && (current.data.prompt || state().edges.some(e => e.target === current.id))) {
+          created.push(node);
+        } else {
+          state().setMediaNode(slot.id, node);
+          replaced = true;
+        }
       } else created.push(node);
     } catch (err) {
       failures.push(String(err));
@@ -72,4 +75,12 @@ export function importMediaIntoNewNodes(projectId: string, paths: string[], orig
 
 export function importMediaIntoExistingNode(projectId: string, id: string, kind: Target["kind"], path: string) {
   return track(importBatch(projectId, [path], { x: 0, y: 0 }, { id, kind }));
+}
+
+export function attachReference(projectId: string, id: string, port: PortDef, path: string) {
+  return track(importProjectMedia(projectId, path, "image").then(media => {
+    const state = useCanvasStore.getState();
+    if (state.projectId !== projectId) return;
+    state.addConnectedNode(id, port, createMediaNode(media, { x: 0, y: 0 }));
+  }).catch(err => useCanvasStore.getState().showToast(String(err))));
 }
