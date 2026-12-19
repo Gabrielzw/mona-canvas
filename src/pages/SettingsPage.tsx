@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { ProviderCard } from "@/components/panels/ProviderCard";
+import { UpdaterCard } from "@/components/panels/UpdaterCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { openDataFolder, scheduleWorkspace, temporaryCache, toAssetUrl, writeProbeLog } from "@/lib/ipc";
@@ -94,6 +95,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
           </Button>
         </div>
 
+        <UpdaterCard version={systemInfo?.appVersion} />
         <ProviderCard />
         {/* Theme card */}
         <Card className="rounded-2xl border-border bg-card shadow-none">

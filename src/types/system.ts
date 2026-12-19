@@ -6,6 +6,7 @@ export type AppView = "projects" | "canvas" | "assets" | "settings";
 
 export interface AppSettings {
   theme: ThemeMode;
+  autoUpdateCheck: boolean;
 }
 
 export interface DataPaths {

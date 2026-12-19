@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/stores/canvas";
 import { useProjectStore } from "@/stores/project";
 import { useSettingsStore } from "@/stores/settings";
+import { useUpdater } from "@/stores/updater";
 import type { AppView } from "@/types/system";
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Workflow }[] = [
@@ -26,6 +27,7 @@ export function TopBar({
   const activeView = useSettingsStore((s) => s.activeView);
   const activeProjectName = useProjectStore((s) => s.activeProjectName);
   const saveStatus = useCanvasStore((s) => s.saveStatus);
+  const update = useUpdater(s => s.phase);
 
   return (
     <header className="surface-glass relative z-20 flex h-12 shrink-0 items-center justify-between border-x-0 border-t-0 px-4">
@@ -125,6 +127,11 @@ export function TopBar({
       </nav>
 
       <div className="flex shrink-0 items-center gap-2">
+        {["available", "ready", "downloading"].includes(update) && <button
+          onClick={() => useUpdater.setState({ open: true })}
+          className="rounded-full bg-primary px-2.5 py-1 text-xs text-primary-foreground">
+          {update === "ready" ? "安装更新" : update === "downloading" ? "下载中…" : "有新版本"}
+        </button>}
         <Badge
           variant="secondary"
           className="hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground md:inline-flex"

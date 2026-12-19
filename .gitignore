@@ -11,6 +11,11 @@ dist-ssr/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/binaries/ffmpeg-*
+*.key
+*.key.pub
+*.sig
+.env
+.env.*
 
 # Local runtime data
 data/

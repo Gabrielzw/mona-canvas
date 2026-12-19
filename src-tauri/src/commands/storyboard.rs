@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[derive(Default)]
-pub struct ExportState(Mutex<Option<CancellationToken>>);
+pub struct ExportState(pub(super) Mutex<Option<CancellationToken>>);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -341,8 +341,10 @@ mod tests {
             .unwrap();
         let peak = |offset: usize| {
             sound.stdout[offset * 16..(offset + 100) * 16]
-                .chunks_exact(2)
-                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs())
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| i16::from_le_bytes(pair).unsigned_abs())
                 .max()
                 .unwrap()
         };

@@ -4,3 +4,4 @@ pub mod projects;
 pub mod storyboard;
 pub mod system;
 pub mod templates;
+pub mod updater;

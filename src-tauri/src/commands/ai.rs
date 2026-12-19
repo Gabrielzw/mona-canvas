@@ -50,6 +50,7 @@ pub fn run_node(
     node_id: String,
     downstream: bool,
 ) -> AppResult<usize> {
+    let _gate = super::updater::submission_guard()?;
     queue.run(&project_id, &node_id, downstream)
 }
 
@@ -65,6 +66,7 @@ pub fn cancel_task(queue: State<'_, Arc<Queue>>, id: String) -> AppResult<()> {
 
 #[tauri::command]
 pub fn retry_task(queue: State<'_, Arc<Queue>>, id: String) -> AppResult<()> {
+    let _gate = super::updater::submission_guard()?;
     queue.retry(&id)
 }
 

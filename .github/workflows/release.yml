@@ -1,0 +1,55 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'Gabrielzw/mona-canvas'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install dependencies
+        run: |
+          rustup default stable
+          npm install --global pnpm@12.4.1
+          pnpm install --frozen-lockfile
+      - name: Prepare FFmpeg sidecar
+        run: |
+          $zip = "$env:RUNNER_TEMP/ffmpeg.zip"
+          $dest = "$env:RUNNER_TEMP/sidecar"
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-essentials_build.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '6F58CE889F59C311410F7D2B18895B33C03456463486F3B1EBC93D97A0F54541') {
+            throw 'FFmpeg checksum mismatch.'
+          }
+          Expand-Archive $zip -DestinationPath $dest
+          $ffmpeg = (Resolve-Path "$dest/*/bin/ffmpeg.exe").Path
+          "MONA_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
+          (Split-Path $ffmpeg) >> $env:GITHUB_PATH
+      - name: Test frontend
+        run: pnpm test
+      - name: Test desktop
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build and verify signed installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: ./scripts/build-release.ps1 -Tag $env:GITHUB_REF_NAME
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $dir = 'src-tauri/target/github-release'
+          $exe = "$dir/Mona-Canvas_$($tag.Substring(1))_x64-setup.exe"
+          gh release create $tag $exe "$exe.sig" "$dir/latest.json" --verify-tag --latest --title "Mona Canvas $tag" --notes-file RELEASE_NOTES.md

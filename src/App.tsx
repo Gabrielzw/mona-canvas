@@ -2,6 +2,8 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { TopBar } from "@/components/common/TopBar";
+import { UpdateDialog } from "@/components/panels/UpdaterCard";
+import { useUpdater } from "@/stores/updater";
 import { getProject, getSystemInfo, isDesktopRuntime } from "@/lib/ipc";
 import { TRANSITION_PANEL } from "@/lib/motion";
 import { flushCanvasWithImports } from "@/lib/import-media";
@@ -91,7 +93,7 @@ export function App() {
     window.addEventListener("beforeunload", onBeforeUnload);
     let disposed = false;
     const listener = isDesktop && getCurrentWindow().onCloseRequested(async (event) => {
-      if (document.querySelector("[data-export-busy]")) {
+      if (useUpdater.getState().phase === "installing" || document.querySelector("[data-export-busy]")) {
         event.preventDefault();
         document.querySelector<HTMLElement>("[data-export-busy]")?.focus();
         return;
@@ -170,6 +172,7 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+        <UpdateDialog />
         <TopBar isDesktop={isDesktop} onSwitchView={(v) => void handleSwitchView(v)} />
         <main className="relative min-h-0 flex-1 overflow-hidden">
           <AnimatePresence mode="wait" initial={false}>

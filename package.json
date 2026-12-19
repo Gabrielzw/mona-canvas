@@ -1,12 +1,13 @@
 {
   "name": "mona-canvas",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
     "build": "tsc -b && vite build",
+    "release:windows": "pwsh -NoProfile -File scripts/build-release.ps1",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "tauri": "tauri"

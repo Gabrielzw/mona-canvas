@@ -81,10 +81,11 @@ impl ThemeMode {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: ThemeMode,
+    pub auto_update_check: bool,
 }
 
 fn is_dir_writable(dir: &Path) -> std::io::Result<()> {

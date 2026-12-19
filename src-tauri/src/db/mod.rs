@@ -214,16 +214,27 @@ impl Database {
             .and_then(ThemeMode::parse)
             .unwrap_or_default();
 
-        Ok(AppSettings { theme })
+        let auto_update_check = conn
+            .query_row(
+                "SELECT value != 'false' FROM app_settings WHERE key='auto_update_check'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(true);
+        Ok(AppSettings {
+            theme,
+            auto_update_check,
+        })
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> AppResult<()> {
         let conn = self.conn.lock().expect("database mutex poisoned");
         let now = Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+            "INSERT INTO app_settings (key, value, updated_at) VALUES ('theme', ?1, ?3), ('auto_update_check', ?2, ?3)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-            params!["theme", settings.theme.as_str(), now],
+            params![settings.theme.as_str(), settings.auto_update_check.to_string(), now],
         )?;
         Ok(())
     }
@@ -269,11 +280,14 @@ mod tests {
 
         // Default theme must be dark per project plan.
         assert_eq!(db.get_settings().unwrap().theme, ThemeMode::Dark);
+        assert!(db.get_settings().unwrap().auto_update_check);
 
         db.save_settings(&AppSettings {
             theme: ThemeMode::Light,
+            auto_update_check: false,
         })
         .unwrap();
         assert_eq!(db.get_settings().unwrap().theme, ThemeMode::Light);
+        assert!(!db.get_settings().unwrap().auto_update_check);
     }
 }

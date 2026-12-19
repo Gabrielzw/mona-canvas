@@ -44,6 +44,8 @@ interface SettingsState {
   resolvedTheme: ResolvedTheme;
   activeView: AppView;
   hydrated: boolean;
+  autoUpdateCheck: boolean;
+  setAutoUpdateCheck: (value: boolean) => Promise<void>;
   setActiveView: (view: AppView) => void;
   setTheme: (theme: ThemeMode) => Promise<void>;
   syncSystemTheme: () => void;
@@ -59,6 +61,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   resolvedTheme: initialResolved,
   activeView: "projects",
   hydrated: false,
+  autoUpdateCheck: true,
+  setAutoUpdateCheck: async (autoUpdateCheck) => {
+    const previous = get().autoUpdateCheck;
+    set({ autoUpdateCheck });
+    try {
+      await updateSettings({ theme: get().theme, autoUpdateCheck });
+    } catch (error) {
+      set({ autoUpdateCheck: previous });
+      throw error;
+    }
+  },
 
   setActiveView: (activeView) => set({ activeView }),
 
@@ -68,7 +81,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     cacheTheme(theme);
     set({ theme, resolvedTheme });
     try {
-      await updateSettings({ theme });
+      await updateSettings({ theme, autoUpdateCheck: get().autoUpdateCheck });
     } catch (err) {
       console.error("Failed to persist theme setting:", err);
     }
@@ -91,7 +104,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         const resolvedTheme = resolveTheme(remote.theme);
         applyThemeToDocument(resolvedTheme);
         cacheTheme(remote.theme);
-        set({ theme: remote.theme, resolvedTheme, hydrated: true });
+        set({ theme: remote.theme, resolvedTheme, autoUpdateCheck: remote.autoUpdateCheck, hydrated: true });
         return;
       }
     } catch (err) {

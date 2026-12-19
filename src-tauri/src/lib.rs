@@ -20,6 +20,7 @@ use crate::commands::system::{
     temporary_cache, update_settings, write_probe_log,
 };
 use crate::commands::templates::*;
+use crate::commands::updater::*;
 use crate::config::{resolve_data_paths, DataPaths};
 use crate::db::Database;
 use tauri::{Emitter, Manager};
@@ -52,6 +53,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(log_plugin)
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(UpdateState::default())
         .setup(move |app| {
             if data_paths.is_fallback {
                 log::warn!(
@@ -98,6 +101,10 @@ pub fn run() {
             list_outputs,
             select_output,
             get_system_info,
+            check_update,
+            download_update,
+            cancel_update_download,
+            install_update,
             temporary_cache,
             video_duration,
             export_storyboard,
