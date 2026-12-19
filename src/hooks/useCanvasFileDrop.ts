@@ -20,7 +20,7 @@ export function useCanvasFileDrop() {
 
     void getCurrentWebview()
       .onDragDropEvent((event) => {
-        if (cancelled || document.querySelector("[data-template-dialog]")) return;
+        if (cancelled || document.querySelector("[data-canvas-dialog]")) return;
         const payload = event.payload;
         if (payload.type === "enter" || payload.type === "over") {
           setIsDraggingFiles(true);

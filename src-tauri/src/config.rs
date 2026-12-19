@@ -12,15 +12,15 @@ pub enum AppError {
     Ai(String),
     #[error("数据格式无效: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("I/O error: {0}")]
+    #[error("文件读写失败：{0}")]
     Io(#[from] std::io::Error),
-    #[error("Database error: {0}")]
+    #[error("本地数据库操作失败：{0}")]
     Db(#[from] rusqlite::Error),
-    #[error("Invalid configuration: {0}")]
+    #[error("参数有误：{0}")]
     InvalidConfig(String),
-    #[error("Not found: {0}")]
+    #[error("未找到：{0}")]
     NotFound(String),
-    #[error("Internal error: {0}")]
+    #[error("操作失败：{0}")]
     Internal(String),
 }
 

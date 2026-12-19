@@ -14,9 +14,10 @@ use crate::commands::projects::{
     list_projects, open_project_folder, rename_project, save_asset_thumbnail, save_project_canvas,
     save_project_viewport,
 };
+use crate::commands::storyboard::*;
 use crate::commands::system::{
     ensure_probe_file, get_settings, get_system_info, open_data_folder, schedule_workspace,
-    update_settings, write_probe_log,
+    temporary_cache, update_settings, write_probe_log,
 };
 use crate::commands::templates::*;
 use crate::config::{resolve_data_paths, DataPaths};
@@ -82,6 +83,7 @@ pub fn run() {
                 let _ = handle.emit("task-changed", task);
             })?;
             app.manage(queue);
+            app.manage(ExportState::default());
             app.manage(AppState { data_paths, db });
             Ok(())
         })
@@ -96,6 +98,10 @@ pub fn run() {
             list_outputs,
             select_output,
             get_system_info,
+            temporary_cache,
+            video_duration,
+            export_storyboard,
+            cancel_export,
             get_settings,
             update_settings,
             write_probe_log,

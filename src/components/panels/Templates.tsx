@@ -124,7 +124,7 @@ export function TemplateDialog({ projectId }: { projectId: string }) {
     <Dialog.Trigger className="flex h-7 items-center gap-1 rounded-full px-2 text-xs hover:bg-accent"><LayoutTemplate size={14} />模板</Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-background/65" />
-      <Dialog.Content data-template-dialog className="surface-glass fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-[520px] -translate-1/2 space-y-4 overflow-auto rounded-2xl p-5 text-xs">
+      <Dialog.Content data-canvas-dialog className="surface-glass fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-[520px] -translate-1/2 space-y-4 overflow-auto rounded-2xl p-5 text-xs">
         <div className="flex items-center justify-between">
           <Dialog.Title className="font-display text-base font-semibold">工作流模板</Dialog.Title>
           <Dialog.Close title="关闭" className="rounded-full p-1 hover:bg-accent"><X size={16} /></Dialog.Close>

@@ -19,7 +19,7 @@ import { aspectRatio, createNode, mediaWidth, numberTitle } from "@/lib/node-fac
 import { saveProjectCanvas, saveProjectViewport } from "@/lib/ipc";
 import { arePortsCompatible, NODE_PORTS, planConnection } from "@/lib/ports";
 import { useProjectStore } from "@/stores/project";
-import type { MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail } from "@/types/canvas";
+import type { MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail, Storyboard } from "@/types/canvas";
 
 export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
 export type InteractionMode = "select" | "pan";
@@ -86,6 +86,8 @@ function selectedSnapshot(nodes: MonaNode[], edges: MonaEdge[]) {
 
 interface CanvasState {
   projectId: string | null;
+  storyboard?: Storyboard;
+  setStoryboard: (board: Storyboard) => void;
   nodes: MonaNode[];
   edges: MonaEdge[];
   viewport: Viewport;
@@ -175,6 +177,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const viewport = parseViewportJson(detail.viewportJson);
     set({
       projectId: detail.id,
+      storyboard: doc.storyboard,
       nodes: doc.nodes,
       edges: doc.edges,
       viewport,
@@ -198,6 +201,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     pendingEditSnapshots.clear();
     set({
       projectId: null,
+      storyboard: undefined,
       nodes: [],
       edges: [],
       viewport: { x: 0, y: 0, zoom: 1 },
@@ -212,6 +216,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     });
   },
 
+  setStoryboard: (storyboard) => {
+    set({ storyboard });
+    get().scheduleSave();
+  },
   setInteractionMode: (interactionMode) => set({ interactionMode }),
   toggleMinimap: () => set((s) => ({ showMinimap: !s.showMinimap })),
   selectAll: () => set((state) => ({ nodes: state.nodes.map((node) => ({ ...node, selected: true })) })),
@@ -240,7 +248,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     toastTimer = window.setTimeout(() => {
       set({ toast: null });
       toastTimer = null;
-    }, 2400);
+    }, Math.min(9000, Math.max(2400, message.length * 120)));
   },
 
   onNodesChange: (changes) => {
@@ -675,7 +683,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const drain = async () => {
       while (owner === session) {
         clearSaveTimer();
-        const { projectId, nodes, edges, viewport, saveStatus, hasPendingViewportSave } = get();
+        const { projectId, nodes, edges, storyboard, viewport, saveStatus, hasPendingViewportSave } = get();
         if (!projectId) return true;
         const content = saveStatus === "dirty" || saveStatus === "error";
         if (!content && !hasPendingViewportSave) return true;
@@ -685,7 +693,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             set({ saveStatus: "saving", saveError: null });
             const coverPath = deriveProjectCover(nodes);
             const updatedAt = await saveProjectCanvas({
-              id: projectId, canvasJson: serializeCanvasJson(nodes, edges), viewportJson,
+              id: projectId, canvasJson: serializeCanvasJson(nodes, edges, storyboard), viewportJson,
               schemaVersion: CURRENT_CANVAS_SCHEMA_VERSION, coverPath,
             });
             if (session !== owner) return false;

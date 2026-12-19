@@ -35,11 +35,12 @@ export function cloneGraphSnapshot(nodes: MonaNode[], edges: MonaEdge[]): {
   };
 }
 
-export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[]): string {
+export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"]): string {
   const doc: CanvasDocument = {
     schema_version: CURRENT_CANVAS_SCHEMA_VERSION,
     nodes: nodes.map(stripNodeEphemeral),
     edges: edges.map(stripEdgeEphemeral),
+    storyboard,
   };
   return JSON.stringify(doc);
 }
@@ -52,7 +53,15 @@ export function parseCanvasJson(raw: string): CanvasDocument {
   if ((parsed.schema_version ?? 1) !== CURRENT_CANVAS_SCHEMA_VERSION) {
     throw new Error("不支持此画布版本，请升级应用后再打开");
   }
-  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges) };
+  const { storyboard } = parsed;
+  if (storyboard !== undefined && (!storyboard || !Array.isArray(storyboard.shots)
+    || typeof storyboard.portrait !== "boolean"
+    || (storyboard.narration !== null && typeof storyboard.narration?.assetId !== "string")
+    || storyboard.shots.some(s => !s || typeof s.id !== "string" || typeof s.assetId !== "string"
+      || !Number.isFinite(s.start) || (s.end !== null && !Number.isFinite(s.end)) || typeof s.muted !== "boolean"))) {
+    throw new Error("分镜数据损坏，已停止加载以保护原项目");
+  }
+  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges), storyboard };
 }
 
 export function parseViewportJson(raw: string): CanvasViewport {

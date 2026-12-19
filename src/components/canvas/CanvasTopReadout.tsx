@@ -21,8 +21,8 @@ export function CanvasTopReadout() {
         {nodeCount} 节点 · {edgeCount} 连线
       </span>
       <span className="font-mono text-[11px] opacity-70">schema v1</span>
-      <div className="hidden h-3 w-px bg-border-strong sm:block" />
-      <div className="hidden items-center gap-2.5 sm:flex">
+      <div className="hidden h-3 w-px bg-border-strong lg:block" />
+      <div className="hidden items-center gap-2.5 lg:flex">
         {PORT_LEGEND.map((port) => (
           <span key={port.label} className="inline-flex items-center gap-1 font-mono text-[11px]">
             <span className={`size-1.5 rounded-full ${port.colorClass}`} />

@@ -90,10 +90,25 @@ export interface MonaEdgeData extends Record<string, unknown> {
 
 export type MonaEdge = Edge<MonaEdgeData>;
 
+export interface Shot {
+  id: string;
+  assetId: string;
+  start: number;
+  end: number | null;
+  muted: boolean;
+}
+
+export interface Storyboard {
+  shots: Shot[];
+  portrait: boolean;
+  narration: { assetId: string } | null;
+}
+
 export interface CanvasDocument {
   schema_version: number;
   nodes: MonaNode[];
   edges: MonaEdge[];
+  storyboard?: Storyboard;
 }
 
 export type CanvasViewport = Viewport;

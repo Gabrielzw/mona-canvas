@@ -13,7 +13,8 @@ export function requestVideoPlayback(id: string): void {
   notify();
 }
 
-export function stopVideoPlayback(id: string): void {
+export function stopVideoPlayback(id: string | null = activeVideoId): void {
+  if (id === null) return;
   if (activeVideoId !== id) return;
   activeVideoId = null;
   notify();

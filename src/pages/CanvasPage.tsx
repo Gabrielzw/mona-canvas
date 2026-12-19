@@ -24,6 +24,7 @@ import { NodeComposer } from "@/components/nodes/NodeComposer";
 import { Button } from "@/components/ui/button";
 import { useCanvasFileDrop } from "@/hooks/useCanvasFileDrop";
 import { useCanvasShortcuts } from "@/hooks/useCanvasShortcuts";
+import { SingleSelection } from "@/hooks/useMediaVisibility";
 import { TRANSITION_PANEL } from "@/lib/motion";
 import { alignmentGuides } from "@/lib/canvas-geometry";
 import { connectionFromHandles, planConnection } from "@/lib/ports";
@@ -89,11 +90,13 @@ function CanvasWorkspace() {
   if (!projectId) return null;
 
   return (
+    <SingleSelection.Provider value={nodes.filter(n => n.selected).length === 1}>
     <div className="relative h-full w-full overflow-hidden">
       <ReactFlow
         key={projectId}
         className={resolvedTheme}
         nodes={nodes}
+        onlyRenderVisibleElements={nodes.length >= 100}
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
@@ -160,7 +163,8 @@ function CanvasWorkspace() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={TRANSITION_PANEL}
-            className="surface-glass pointer-events-none absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-full px-3.5 py-1 text-xs font-medium text-foreground"
+            role="status"
+            className="surface-glass pointer-events-none absolute top-16 left-1/2 z-30 max-w-[75%] -translate-x-1/2 rounded-2xl px-3.5 py-2 text-xs font-medium break-words text-foreground"
           >
             {toast}
           </motion.div>
@@ -185,6 +189,7 @@ function CanvasWorkspace() {
       <CanvasDock />
       <DropOverlay visible={isDraggingFiles || isImportingFiles} importing={isImportingFiles} />
     </div>
+    </SingleSelection.Provider>
   );
 }
 

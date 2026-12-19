@@ -59,7 +59,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   }, []);
   useLayoutEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || document.querySelector("[data-template-dialog]")) return;
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || document.querySelector("[data-canvas-dialog]")) return;
       if (event.target instanceof Element && event.target.closest(".node-popover")) return;
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       if (full) setFull(false);

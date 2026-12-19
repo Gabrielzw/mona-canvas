@@ -1,5 +1,6 @@
 import { Image, Play, RefreshCw, Square, SquarePlay, Upload } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { SingleSelection, useMediaVisibility } from "@/hooks/useMediaVisibility";
 import { importMediaIntoExistingNode } from "@/lib/import-media";
 import { pickMediaFiles, toAssetUrl } from "@/lib/ipc";
 import { createNode } from "@/lib/node-factory";
@@ -68,13 +69,16 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
   const [broken, setBroken] = useState(false);
   const projectId = useCanvasStore(s => s.projectId);
   const video = kind === "video";
+  const { ref, visible } = useMediaVisibility();
+  const single = useContext(SingleSelection);
+  const inspect = visible && (hover || (selected && single));
   const playing = useVideoPlayback(id);
-  const url = toAssetUrl(data.filePath);
+  const url = visible && (playing || inspect) ? toAssetUrl(data.filePath) : "";
   const asset = data.assetId;
   useEffect(() => {
     // The sidecar supplies normal covers. Only use a WebView decoder on demand
     // for legacy assets or codecs that did not produce a poster.
-    if (!video || !asset || !projectId || !url || poster || (!selected && !hover)) return;
+    if (!video || !asset || !projectId || !url || poster || !inspect || playing) return;
     let active = true;
     void queuePoster(projectId, asset, url, () => active).then(meta => {
       if (!active) return;
@@ -86,26 +90,31 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
       }
     });
     return () => { active = false; };
-  }, [asset, generated, hover, id, poster, projectId, selected, url, video]);
+  }, [asset, generated, inspect, id, playing, poster, projectId, url, video]);
   useEffect(() => () => stopVideoPlayback(id), [id]);
-  useEffect(() => { if (!selected) stopVideoPlayback(id); }, [selected, id]);
-  const original = !video && (hover || selected) && !failed;
+  useEffect(() => {
+    if (!visible) setHover(false);
+    if (!visible || !selected) stopVideoPlayback(id);
+  }, [visible, selected, id]);
+  const original = !video && inspect && !failed;
   const dimensions = data.width && data.height ? data.width / data.height : undefined;
-  return <div className="node-preview" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+  return <div ref={ref} className="node-preview" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
     title={[data.fileName, dimensions && `${data.width}×${data.height}`, formatBytes(data.sizeBytes)].filter(Boolean).join(" · ")}
     style={{ aspectRatio: dimensions || ratio || (video ? 16 / 9 : 1) }}>
-    {video && playing ? <>
+    {!visible ? null : video && playing ? <>
       <video src={url} controls autoPlay playsInline className="nodrag nowheel size-full object-contain"
         onEnded={() => stopVideoPlayback(id)} onError={() => {
-          stopVideoPlayback(id); useCanvasStore.getState().showToast("无法播放此视频");
+          stopVideoPlayback(id); useCanvasStore.getState().showToast("视频播放失败，请检查本地文件是否存在，或转为 H.264 MP4 后重新导入");
         }} />
       <button className="nodrag media-replace" onClick={() => stopVideoPlayback(id)}><Square size={12} />封面</button>
     </> : <>
-      {poster && !broken ? <img draggable={false} loading="lazy" src={toAssetUrl(poster)} alt={data.title}
+      {poster && !broken ? <img draggable={false} decoding="async" loading="lazy" src={toAssetUrl(poster)} alt={data.title}
         onError={() => setBroken(true)} /> : <span className="absolute bottom-3 text-xs text-muted-foreground">
-        {video ? broken ? "无法加载封面" : selected || hover ? "正在生成封面" : "悬停生成封面" : failed ? "图片无法加载" : "悬停查看原图"}
+        {video ? broken ? "无法加载封面" : inspect ? "正在生成封面" : "悬停生成封面" : failed ? "图片无法加载" : "悬停查看原图"}
       </span>}
-      {original && <img draggable={false} decoding="async" src={url} alt={data.title} onError={() => setFailed(true)} />}
+      {original && <img draggable={false} decoding="async" src={url} alt={data.title} onError={() => {
+        setFailed(true); useCanvasStore.getState().showToast("原图无法读取，请检查项目文件或重新导入图片");
+      }} />}
       {video && <button title="播放视频" className="nodrag relative rounded-full bg-media/70 p-3" onClick={() => {
         useCanvasStore.getState().selectNode(id); requestVideoPlayback(id);
       }}><Play size={16} fill="currentColor" /></button>}

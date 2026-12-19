@@ -8,14 +8,16 @@ import {
   Moon,
   RefreshCw,
   Sun,
+  Trash2,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { ProviderCard } from "@/components/panels/ProviderCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { openDataFolder, scheduleWorkspace, toAssetUrl, writeProbeLog } from "@/lib/ipc";
+import { openDataFolder, scheduleWorkspace, temporaryCache, toAssetUrl, writeProbeLog } from "@/lib/ipc";
+import { formatBytes } from "@/lib/ports";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settings";
 import type { SystemInfo, ThemeMode } from "@/types/system";
@@ -147,7 +149,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
               <div className="flex items-center gap-2">
                 <FolderTree className="size-4 text-muted-foreground" />
                 <div>
-                  <CardTitle className="font-display text-base">本地数据目录与 SQLite</CardTitle>
+                  <CardTitle className="font-display text-base">本地存储与缓存</CardTitle>
                   <CardDescription className="text-xs">
                     软件同级 <code className="font-mono">data/</code> 优先，只读目录自动回退至{" "}
                     <code className="font-mono">%LOCALAPPDATA%\mona-canvas\data\</code>。
@@ -202,6 +204,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
                   </p>
                 )}
 
+                <CacheTools key={systemInfo.dataPaths.cacheDir} refreshing={loading} />
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
                   <div className="flex items-center gap-2 text-xs">
                     <Database className="size-3.5 text-success" />
@@ -297,6 +300,43 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
       </div>
     </div>
   );
+}
+
+function CacheTools({ refreshing }: { refreshing: boolean }) {
+  const [size, setSize] = useState<number>();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [clearing, setClearing] = useState(false);
+  useEffect(() => {
+    if (refreshing || clearing) return;
+    let active = true;
+    void temporaryCache().then(report => {
+      if (active) {
+        setSize(report.bytes);
+        setError(prev => prev.startsWith("读取缓存失败") ? "" : prev);
+      }
+    }).catch(e => { if (active) setError(`读取缓存失败：${e}`); });
+    return () => { active = false; };
+  }, [refreshing, clearing]);
+  const clear = async () => {
+    setClearing(true); setError(""); setMessage("");
+    try {
+      const { bytes, files, skipped } = await temporaryCache(true);
+      setMessage(`已清理 ${files} 个文件，释放 ${formatBytes(bytes) || "0 B"}`);
+      if (skipped) setError(`${skipped} 个文件未清理，请检查文件占用或目录权限后重试。`);
+    } catch (e) { setError(`清理失败：${e}`); }
+    finally { setClearing(false); }
+  };
+  return <div className="flex items-center justify-between gap-3 rounded-lg border p-3 text-xs">
+    <div className="space-y-1">
+      <div className="font-medium">临时缓存 <span className="ml-1 font-mono tabular-nums">{size === undefined ? "—" : formatBytes(size) || "0 B"}</span></div>
+      <p className="text-muted-foreground">清理中断的导出和模板导入临时文件，保留素材、封面和生成结果。</p>
+      {message && <p role="status" className="text-success">{message}</p>}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+    </div>
+    <Button size="sm" variant="outline" className="rounded-full text-xs" disabled={clearing || refreshing || size === 0}
+      onClick={() => void clear()}><Trash2 />{clearing ? "清理中…" : "清理临时缓存"}</Button>
+  </div>;
 }
 
 function PathRow({ label, value }: { label: string; value: string }) {

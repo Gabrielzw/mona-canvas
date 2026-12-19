@@ -91,6 +91,11 @@ export function App() {
     window.addEventListener("beforeunload", onBeforeUnload);
     let disposed = false;
     const listener = isDesktop && getCurrentWindow().onCloseRequested(async (event) => {
+      if (document.querySelector("[data-export-busy]")) {
+        event.preventDefault();
+        document.querySelector<HTMLElement>("[data-export-busy]")?.focus();
+        return;
+      }
       if (disposed || closingRef.current) {
         event.preventDefault();
         return;

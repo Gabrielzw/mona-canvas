@@ -1,4 +1,4 @@
-use crate::config::{AppResult, AppSettings, DataPaths};
+use crate::config::{AppError, AppResult, AppSettings, DataPaths};
 use crate::db::DbStatus;
 use crate::AppState;
 use serde::Serialize;
@@ -114,4 +114,101 @@ pub fn schedule_workspace(
 ) -> AppResult<Option<PathBuf>> {
     let paths = &state.data_paths;
     crate::workspace::schedule(&paths.bootstrap_root, &paths.data_root, parent)
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheReport {
+    files: usize,
+    bytes: u64,
+    skipped: usize,
+}
+
+fn linked(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Includes junctions, which must not be followed outside the cache.
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+fn scan_cache(root: &Path, clear: bool) -> AppResult<CacheReport> {
+    if linked(&root.symlink_metadata()?) {
+        return Err(AppError::InvalidConfig("缓存目录是链接，已停止清理".into()));
+    }
+    let mut report = CacheReport::default();
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            let meta = path.symlink_metadata()?;
+            if linked(&meta) {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy();
+            let is_uuid = |s: &str| uuid::Uuid::parse_str(s).is_ok();
+            if meta.is_dir() && dir == root && name.strip_prefix("export-").is_some_and(is_uuid) {
+                dirs.push(path);
+                continue;
+            }
+            let known = if dir == root {
+                name.ends_with(".tmp")
+                    || name.ends_with(".part")
+                    || name.strip_suffix(".png").is_some_and(is_uuid)
+            } else {
+                matches!(name.as_ref(), "movie.mp4" | "clips.txt" | "cover.jpg")
+                    || name
+                        .strip_suffix(".mov")
+                        .is_some_and(|s| s.parse::<usize>().is_ok())
+            };
+            if !known || !meta.is_file() {
+                continue;
+            }
+            if clear && fs::remove_file(&path).is_err() {
+                report.skipped += 1;
+            } else {
+                report.files += 1;
+                report.bytes += meta.len();
+            }
+        }
+        if clear && dir != root {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn temporary_cache(state: State<'_, AppState>, clear: bool) -> AppResult<CacheReport> {
+    // Exports and template imports hold the same lock while writing temporary files.
+    super::library::with_media(&state, move |paths, _| scan_cache(&paths.cache_dir, clear)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cleanup_preserves_probe_unknown_files_and_other_directories() {
+        let root = std::env::temp_dir().join(format!("mona-cache-{}", uuid::Uuid::new_v4()));
+        let dir = root.join(format!("export-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let probe = ensure_probe_file(&root).unwrap();
+        fs::write(root.join("orphan.tmp"), b"xx").unwrap();
+        fs::write(dir.join("0.mov"), b"1234").unwrap();
+        fs::write(dir.join("keep.txt"), b"untouched").unwrap();
+        fs::create_dir(root.join("projects")).unwrap();
+        fs::write(root.join("projects/video.part"), b"active").unwrap();
+        assert_eq!(scan_cache(&root, false).unwrap().bytes, 6);
+        assert_eq!(scan_cache(&root, true).unwrap().files, 2);
+        assert_eq!(scan_cache(&root, false).unwrap().files, 0);
+        assert!(
+            probe.exists()
+                && dir.join("keep.txt").exists()
+                && root.join("projects/video.part").exists()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }

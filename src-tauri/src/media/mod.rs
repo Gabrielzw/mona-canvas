@@ -1,5 +1,6 @@
 //! Local media import, thumbnail generation, and file helpers.
 pub mod ffmpeg;
+pub mod storyboard;
 
 use crate::config::{strip_verbatim_prefix, AppError, AppResult, DataPaths};
 use crate::db::projects::NewAssetRecord;

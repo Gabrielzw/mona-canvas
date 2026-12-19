@@ -20,7 +20,7 @@ export function useCanvasShortcuts() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector("[data-template-dialog]") || (e.target instanceof Element && e.target.closest(".node-popover"))) return;
+      if (e.defaultPrevented || document.querySelector("[data-canvas-dialog]") || (e.target instanceof Element && e.target.closest(".node-popover"))) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 

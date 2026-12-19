@@ -8,6 +8,8 @@ import { queuePoster } from "@/lib/video-thumb";
 import { connectionFromHandles, dropPort, planConnection, referencePorts, validateConnection, videoMode } from "@/lib/ports";
 import { instantiate, portableGraph } from "@/lib/templates";
 import { matchesAsset, type Asset } from "@/lib/library";
+import { canvasShots, moveShot, shotFrames } from "@/lib/storyboard";
+import type { Output } from "@/lib/ai";
 import { useCanvasStore } from "@/stores/canvas";
 import type { ImportedMedia, MonaNode, ProjectDetail } from "@/types/canvas";
 
@@ -40,6 +42,44 @@ it("keeps schema and dimensions but drops transient selection and measurement", 
   expect(() => parseCanvasJson('{"schema_version":2,"nodes":[],"edges":[]}')).toThrow();
   expect(() => parseCanvasJson("{bad json")).toThrow();
   expect(parseViewportJson('{"x":1,"y":2,"zoom":0}')).toEqual({ ...pos, zoom: 1 });
+});
+
+it("uses the current output of a copied project, with selected video nodes taking priority", () => {
+  const generated = createNode("video", pos);
+  const input = createNode("videoInput", { x: 400, y: 0 });
+  input.data.assetId = "import";
+  const videos = [{ id: "copy", filePath: "local.mp4" }, { id: "old", filePath: "old.mp4" }] as Asset[];
+  const outputs = [
+    { id: "other", nodeId: generated.id, active: false, filePath: "old.mp4" },
+    { id: "output", nodeId: generated.id, active: true, filePath: "local.mp4" },
+  ] as Output[];
+  const nodes = [input, text, generated];
+  expect(canvasShots(nodes, outputs, videos).map(s => s.assetId)).toEqual(["copy", "import"]);
+  input.selected = true;
+  expect(canvasShots(nodes, outputs, videos).map(s => s.assetId)).toEqual(["import"]);
+});
+
+it("keeps per-shot trims on reorder, across saves and graph undo, and isolated from other projects", async () => {
+  const a = { id: "a", assetId: "repeat", start: 0, end: 0.5, muted: true };
+  const b = { id: "b", assetId: "repeat", start: 1.5, end: null, muted: false };
+  const original = [a, b];
+  const board = { shots: moveShot(original, 1, 0), portrait: true, narration: { assetId: "voice" } };
+  expect(original).toEqual([a,b]);
+  expect(board.shots).toEqual([b,a]);
+  state().addNodes([createNode("note", pos)]);
+  state().setStoryboard(board);
+  state().undo();
+  await state().saveNow();
+  const saved = vi.mocked(saveProjectCanvas).mock.calls[0][0];
+  expect(parseCanvasJson(saved.canvasJson).storyboard).toEqual(board);
+  load("B");
+  expect(state().storyboard).toBeUndefined();
+  state().loadProject(saved as ProjectDetail);
+  expect(state().storyboard).toEqual(board);
+  expect(shotFrames(b, 2)).toBe(12);
+  expect(shotFrames(a, 0.49)).toBe(0);
+  expect(shotFrames({ ...a, start: 0.49 }, 2)).toBe(0);
+  expect(shotFrames({ ...a, start: -1 }, 2)).toBe(0);
 });
 
 it("rejects cycles, wrong types and connections into media sources", () => {

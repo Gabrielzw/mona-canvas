@@ -7,6 +7,7 @@ import { openProjectFolder } from "@/lib/ipc";
 import { TRANSITION_PANEL } from "@/lib/motion";
 import { useCanvasStore } from "@/stores/canvas";
 import { runNode, taskAction, useTasks } from "@/stores/tasks";
+import { StoryboardDialog } from "./StoryboardDialog";
 
 function Row({ task, now }: { task: Task; now: number }) {
   const end = task.finishedAt ? Date.parse(task.finishedAt) : now;
@@ -53,6 +54,7 @@ export function TaskPanel({ projectId }: { projectId: string }) {
   return (
     <>
       <div className="absolute top-4 right-4 z-20 flex gap-2">
+        <StoryboardDialog key={projectId} projectId={projectId} />
         {source && <Button size="sm" variant="outline" className="surface-glass rounded-full text-xs" onClick={() => void runNode(source, true)}>运行下游</Button>}
         <Button size="sm" variant="outline" className="surface-glass rounded-full text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ListChecks />任务队列 <span className="font-mono tabular-nums">{pending}</span>

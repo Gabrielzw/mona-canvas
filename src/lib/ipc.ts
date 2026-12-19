@@ -38,6 +38,10 @@ export async function openDataFolder(): Promise<void> {
   await invoke("open_data_folder");
 }
 
+export function temporaryCache(clear = false) {
+  return invoke<{ bytes: number; files: number; skipped: number }>("temporary_cache", { clear });
+}
+
 export function toAssetUrl(localPath: string | null | undefined): string {
   if (!isDesktopRuntime() || !localPath) return "";
   return convertFileSrc(localPath);

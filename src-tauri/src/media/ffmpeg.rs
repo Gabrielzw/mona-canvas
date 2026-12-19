@@ -23,26 +23,26 @@ pub(crate) fn binary() -> AppResult<PathBuf> {
     Ok(dir.join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)))
 }
 
-// Called only on the blocking pool. Restrict input to local video containers;
-// never interpret a renamed playlist or follow network URLs.
-fn run(
-    src: &Path,
-    dst: &Path,
-    frame: Option<Frame>,
-    seek_tail: bool,
-    cancel: &CancellationToken,
-) -> AppResult<String> {
-    let mut cmd = Command::new(binary()?);
+pub(super) fn command() -> AppResult<Command> {
+    let exe = binary()?;
+    if !exe.is_file() {
+        return Err(AppError::Internal(
+            "缺少 ffmpeg.exe，请重新安装 Mona Canvas".into(),
+        ));
+    }
+    let mut cmd = Command::new(exe);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
+    cmd.args(["-hide_banner", "-nostdin", "-nostats", "-y"]);
+    Ok(cmd)
+}
+
+// Never interpret a renamed playlist or follow network URLs.
+pub(super) fn local_video(cmd: &mut Command) {
     cmd.args([
-        "-hide_banner",
-        "-nostdin",
-        "-nostats",
-        "-y",
         "-protocol_whitelist",
         "file",
         "-format_whitelist",
@@ -50,6 +50,17 @@ fn run(
         "-threads",
         "2",
     ]);
+}
+
+fn run(
+    src: &Path,
+    dst: &Path,
+    frame: Option<Frame>,
+    seek_tail: bool,
+    cancel: &CancellationToken,
+) -> AppResult<String> {
+    let mut cmd = command()?;
+    local_video(&mut cmd);
     if seek_tail {
         cmd.args(["-sseof", "-1"]);
     } else if let Some(Frame::At(seconds)) = frame {
@@ -72,9 +83,25 @@ fn run(
     } else {
         cmd.args(["-frames:v", "1"]);
     }
+    cmd.args(["-update", "1"]).arg(dst);
+    let message = "未能抽取画面，请检查视频格式和指定秒数是否超出时长";
+    let info = execute(cmd, cancel, 120, message)?;
+    if !dst.is_file() {
+        return Err(AppError::Ai(message.into()));
+    }
+    Ok(info)
+}
+
+pub(super) fn execute(
+    mut cmd: Command,
+    cancel: &CancellationToken,
+    timeout: u64,
+    message: &str,
+) -> AppResult<String> {
+    if cancel.is_cancelled() {
+        return Err(AppError::Ai("已取消处理".into()));
+    }
     let mut child = cmd
-        .args(["-update", "1"])
-        .arg(dst)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -88,10 +115,18 @@ fn run(
     });
     let start = Instant::now();
     let status = loop {
-        if cancel.is_cancelled() || start.elapsed() > Duration::from_secs(120) {
+        if cancel.is_cancelled() || start.elapsed() > Duration::from_secs(timeout) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(AppError::Ai("FFmpeg 处理已取消或超时".into()));
+            let _ = log.join();
+            return Err(AppError::Ai(
+                if cancel.is_cancelled() {
+                    "已取消处理"
+                } else {
+                    "FFmpeg 处理超时，请缩短片段后重试"
+                }
+                .into(),
+            ));
         }
         if let Some(status) = child.try_wait()? {
             break status;
@@ -99,10 +134,17 @@ fn run(
         std::thread::sleep(Duration::from_millis(25));
     };
     let info = log.join().unwrap_or_default();
-    if !status.success() || !dst.is_file() {
-        return Err(AppError::Ai(
-            "未能抽取画面，请检查视频格式和指定秒数是否超出时长".into(),
-        ));
+    if !status.success() {
+        let reason = if info.contains("No space left") {
+            "磁盘空间不足，请清理缓存或释放工作空间所在磁盘的空间"
+        } else if info.contains("Unknown encoder") || info.contains("Encoder not found") {
+            "FFmpeg 缺少所需编码器，请安装支持 libx264 和 AAC 的版本"
+        } else if info.contains("Permission denied") {
+            "无法读写文件，请检查工作空间权限和文件占用情况"
+        } else {
+            message
+        };
+        return Err(AppError::Ai(reason.into()));
     }
     Ok(info)
 }
@@ -144,19 +186,23 @@ pub fn poster(src: &Path, dst: &Path) -> Option<Poster> {
     if (w > h) != (width > height) {
         std::mem::swap(&mut width, &mut height);
     }
-    let duration = regex::Regex::new(r"Duration: (\d+):(\d+):([\d.]+)")
+    let duration = duration(&info);
+    Some(Poster {
+        width,
+        height,
+        duration,
+    })
+}
+
+pub(super) fn duration(info: &str) -> Option<f64> {
+    regex::Regex::new(r"Duration: (\d+):(\d+):([\d.]+)")
         .unwrap()
-        .captures(&info)
+        .captures(info)
         .and_then(|c| {
             Some(
                 c[1].parse::<f64>().ok()? * 3600.
                     + c[2].parse::<f64>().ok()? * 60.
                     + c[3].parse::<f64>().ok()?,
             )
-        });
-    Some(Poster {
-        width,
-        height,
-        duration,
-    })
+        })
 }

@@ -144,7 +144,7 @@ pub async fn import_global(
     .await
 }
 
-fn source(
+pub(super) fn source(
     paths: &DataPaths,
     db: &Database,
     project: Option<&str>,
