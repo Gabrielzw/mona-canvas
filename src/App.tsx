@@ -13,6 +13,7 @@ import { useSettingsStore } from "@/stores/settings";
 import type { AppView, SystemInfo } from "@/types/system";
 
 const CanvasPage = lazy(async () => ({ default: (await import("@/pages/CanvasPage")).CanvasPage }));
+const AssetsPage = lazy(() => import("@/pages/AssetsPage"));
 
 export function App() {
   const activeView = useSettingsStore((s) => s.activeView);
@@ -149,7 +150,7 @@ export function App() {
     async (view: AppView) => {
       if (view === activeView) return;
       const requestId = ++projectRequestRef.current;
-      if (activeView === "canvas" && !(await flushCanvasIfDirty())) return;
+      if ((activeView === "canvas" || activeView === "assets") && !(await flushCanvasIfDirty())) return;
       if (requestId !== projectRequestRef.current) return;
       setLoadingProject(false);
       setProjectLoadError(null);
@@ -190,6 +191,7 @@ export function App() {
                   />
                 </Suspense>
               )}
+              {activeView === "assets" && <Suspense fallback={null}><AssetsPage /></Suspense>}
               {activeView === "settings" && (
                 <SettingsPage
                   systemInfo={systemInfo}

@@ -1,0 +1,97 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import type { ImportedMedia, MonaEdge, MonaNode, MonaNodeType } from "@/types/canvas";
+import { bounds, groupMembers } from "./canvas-geometry";
+import { CURRENT_CANVAS_SCHEMA_VERSION } from "./canvas-schema";
+import { createMediaNode, createNode } from "./node-factory";
+import { validateConnection } from "./ports";
+
+export interface TemplateInfo {
+  name: string;
+  description: string;
+  recommended: string;
+}
+export interface TemplateSummary extends TemplateInfo {
+  id: string;
+  count: number;
+  images: number;
+  missing: number;
+}
+interface Workflow extends TemplateInfo {
+  schema_version: number;
+  nodes: { type: MonaNodeType; x: number; y: number; width?: number; height?: number; data: Record<string, string> }[];
+  edges: { source: number; target: number; port: string }[];
+}
+
+export function portableGraph(nodes: MonaNode[], edges: MonaEdge[], selected: boolean, pack: boolean, info: TemplateInfo) {
+  const ids = new Set(nodes.filter(n => !selected || n.selected).map(n => n.id));
+  if (selected) for (const id of groupMembers(nodes, ids).keys()) ids.add(id);
+  const subset = nodes.filter(n => ids.has(n.id));
+  if (!subset.length) throw new Error("请先添加或选择节点");
+  const indices = new Map(subset.map((n, i) => [n.id, i]));
+  const refs: Record<number, string> = {};
+  const graph: Workflow = {
+    ...info, schema_version: CURRENT_CANVAS_SCHEMA_VERSION,
+    nodes: subset.map((n, i) => {
+      if (pack && n.type === "imageInput" && n.data.assetId) refs[i] = n.data.assetId;
+      const data: Record<string, string> = {};
+      for (const key of Object.keys(createNode(n.type!, n.position).data)) {
+        if (typeof n.data[key] === "string") data[key] = n.data[key];
+      }
+      const resizable = n.type === "group" || n.type === "note" || n.type === "text";
+      return { type: n.type!, ...n.position, data, width: bounds(n).width,
+        height: resizable ? bounds(n).height : undefined };
+    }),
+    edges: edges.filter(e => ids.has(e.source) && ids.has(e.target)).map(e => ({
+      source: indices.get(e.source)!, target: indices.get(e.target)!, port: e.targetHandle ?? "in",
+    })),
+  };
+  return { graph, refs };
+}
+
+export function instantiate(graph: Workflow, images: Record<number, ImportedMedia>, existing: MonaNode[] = []) {
+  if (graph.schema_version !== CURRENT_CANVAS_SCHEMA_VERSION || !graph.nodes.length) throw new Error("不支持此模板版本");
+  const left = existing.length ? Math.max(...existing.map(bounds).map(b => b.x + b.width)) + 128 : 72;
+  const dx = left - Math.min(...graph.nodes.map(n => n.x));
+  const dy = 112 - Math.min(...graph.nodes.map(n => n.y));
+  const nodes = graph.nodes.map((n, i) => {
+    const position = { x: n.x + dx, y: n.y + dy };
+    const fresh = createNode(n.type, position);
+    const node = images[i] ? createMediaNode(images[i], position) : fresh;
+    for (const key of Object.keys(fresh.data)) {
+      if (typeof n.data[key] === "string") node.data[key] = n.data[key];
+    }
+    if (n.width) node.style = { ...node.style, width: n.width };
+    if (n.height && ["group", "note", "text"].includes(n.type)) node.style = { ...node.style, height: n.height };
+    return node;
+  });
+  const edges: MonaEdge[] = [];
+  for (const link of graph.edges) {
+    const source = nodes[link.source]?.id;
+    const target = nodes[link.target]?.id;
+    const check = validateConnection(nodes, source, "out", target, link.port, edges);
+    if (!check.valid) throw new Error(check.reason);
+    edges.push({ id: `e_${source}_${target}_${link.port}`, source, target, type: "typed",
+      sourceHandle: "out", targetHandle: link.port, data: { portType: check.portType } });
+  }
+  return { nodes, edges };
+}
+
+const filters = [{ name: "Mona Canvas 工作流", extensions: ["json"] }];
+export const templates = {
+  list: () => invoke<TemplateSummary[]>("list_templates"),
+  async importFile() {
+    const path = await open({ title: "导入 .monacanvas.json 模板", filters, multiple: false });
+    return path ? invoke<TemplateSummary>("import_template", { path }) : null;
+  },
+  async exportFile(projectId: string, payload: ReturnType<typeof portableGraph>) {
+    const path = await save({ filters, defaultPath: "工作流.monacanvas.json", title: "导出工作流模板" });
+    if (!path) return null;
+    if (!path.toLowerCase().endsWith(".monacanvas.json")) throw new Error("请保留 .monacanvas.json 文件后缀");
+    return invoke<TemplateSummary>("export_template", { projectId, path, ...payload });
+  },
+  async unpack(projectId: string, id: string, existing?: MonaNode[]) {
+    const [graph, images] = await invoke<[Workflow, Record<number, ImportedMedia>]>("unpack_template", { projectId, id });
+    return instantiate(graph, images, existing);
+  },
+};

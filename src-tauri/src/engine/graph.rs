@@ -1,6 +1,7 @@
 use super::store::Output;
 use crate::{
     config::{AppError, AppResult},
+    media::ffmpeg::Frame,
     providers::{settings::Settings, Kind},
 };
 use serde::{Deserialize, Serialize};
@@ -33,7 +34,7 @@ impl Node {
     fn kind(&self) -> Option<Kind> {
         match self.ty.as_str() {
             "llm" => Some(Kind::Llm),
-            "image" => Some(Kind::Image),
+            "image" | "frame" => Some(Kind::Image),
             "video" => Some(Kind::Video),
             _ => None,
         }
@@ -81,6 +82,8 @@ impl Text {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(default)]
+    pub frame: Option<(Picture, Frame)>,
     pub settings: Settings,
     pub kind: Kind,
     pub model: String,
@@ -97,6 +100,9 @@ pub struct Job {
 
 impl Job {
     pub fn url(&self) -> &str {
+        if self.frame.is_some() {
+            return "local:ffmpeg";
+        }
         self.settings.url(self.kind == Kind::Llm)
     }
 }
@@ -160,6 +166,54 @@ impl<'a> Planner<'a> {
 
     fn job(&mut self, node: &Node, kind: Kind, s: &Settings) -> AppResult<Job> {
         let invalid = |msg: &str| AppError::Ai(format!("「{}」{msg}", node.string("title")));
+        if node.ty == "frame" {
+            let edges = self
+                .incoming
+                .get(node.id.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let [edge] = edges else {
+                return Err(invalid("请连接一个视频"));
+            };
+            if edge.target_handle.as_deref().unwrap_or("in") != "in" {
+                return Err(invalid("视频端口无效"));
+            }
+            let src = self.nodes[edge.source.as_str()];
+            let video = match src.ty.as_str() {
+                "videoInput" if !src.string("assetId").is_empty() => {
+                    Picture::Asset(src.string("assetId").into())
+                }
+                "video" => Picture::Output(self.result(src)?),
+                _ => return Err(invalid("请连接有效视频")),
+            };
+            let frame = match node.string("mode") {
+                "first" => Frame::First,
+                "last" => Frame::Last,
+                "at" => Frame::At(
+                    node.string("seconds")
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v >= 0.)
+                        .ok_or_else(|| invalid("秒数必须为非负数"))?,
+                ),
+                _ => return Err(invalid("抽帧模式无效")),
+            };
+            return Ok(Job {
+                frame: Some((video, frame)),
+                kind,
+                settings: Settings::default(),
+                model: "FFmpeg".into(),
+                title: node.string("title").into(),
+                prompt: Text::Template(String::new(), vec![]),
+                temperature: 0.,
+                size: String::new(),
+                duration: 0,
+                reference: None,
+                first: None,
+                last: None,
+                dependencies: std::mem::take(&mut self.dependencies),
+            });
+        }
         let mut model = node.string("model");
         if model.is_empty() {
             model = match kind {
@@ -197,7 +251,7 @@ impl<'a> Planner<'a> {
             }
             let src = self.nodes[edge.source.as_str()];
             *slot = Some(match src.ty.as_str() {
-                "image" => Picture::Output(self.result(src)?),
+                "image" | "frame" => Picture::Output(self.result(src)?),
                 "imageInput" if !src.string("assetId").is_empty() => {
                     Picture::Asset(src.string("assetId").into())
                 }
@@ -219,6 +273,7 @@ impl<'a> Planner<'a> {
             return Err(invalid("温度范围为 0–2"));
         }
         Ok(Job {
+            frame: None,
             settings: s.clone(),
             kind,
             model: model.into(),

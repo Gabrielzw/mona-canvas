@@ -9,7 +9,7 @@ import type { MonaEdge, PortDef } from "@/types/canvas";
 
 function ReferencePicker({ id, port }: { id: string; port: PortDef }) {
   const state = useCanvasStore.getState;
-  const sources = useCanvasStore(s => s.nodes).filter(n => n.type === "imageInput" || n.type === "image");
+  const sources = useCanvasStore(s => s.nodes).filter(n => n.type === "imageInput" || n.type === "image" || n.type === "frame");
   const upload = async () => {
     const { projectId, showToast } = state();
     if (!projectId) return;

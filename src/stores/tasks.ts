@@ -66,7 +66,7 @@ export function useTaskEvents(projectId: string | null) {
 }
 
 // Load the provider used by the editor only when a generator is selected.
-export function useDefaultModel(kind: Task["kind"]) {
+export function useDefaultModel(kind: Exclude<Task["kind"], "frame">) {
   const defaults = useTasks(s => s.defaults);
   useEffect(() => {
     if (defaults) return;

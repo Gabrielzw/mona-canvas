@@ -1,6 +1,6 @@
 use crate::{
     config::{AppError, AppResult, ProjectDirs},
-    media::generate_image_thumbnail,
+    media::{ffmpeg, generate_image_thumbnail},
     providers::{Kind, Provider, Reply},
 };
 use std::path::PathBuf;
@@ -97,6 +97,14 @@ pub(super) async fn save(
             .await
             .map_err(|_| AppError::Ai("生成缩略图失败".into()))?
             .map_err(AppError::Ai)?;
+    } else if kind == Kind::Video {
+        let src = files.path.clone();
+        let dst = dirs.thumbnails.join(format!("{id}.jpg"));
+        files.thumb =
+            tauri::async_runtime::spawn_blocking(move || ffmpeg::poster(&src, &dst).map(|_| dst))
+                .await
+                .ok()
+                .flatten();
     }
     Ok(files)
 }

@@ -1,13 +1,13 @@
-import { Bot, BoxSelect, Image, SquarePlay, StickyNote, Type } from "lucide-react";
+import { Bot, BoxSelect, Image, ScanLine, SquarePlay, StickyNote, Type } from "lucide-react";
 import { nodeLabels } from "@/lib/node-factory";
 import type { MonaNodeType } from "@/types/canvas";
 
 export const nodeIcons = {
-  text: Type, image: Image, video: SquarePlay, llm: Bot,
+  text: Type, image: Image, video: SquarePlay, llm: Bot, frame: ScanLine,
   imageInput: Image, videoInput: SquarePlay, note: StickyNote, group: BoxSelect,
 };
 
-export const catalog = (["text", "image", "video", "llm", "note", "group"] as const).map(type => ({
+export const catalog = (["text", "image", "video", "frame", "llm", "note", "group"] as const).map(type => ({
   type, label: nodeLabels[type], icon: nodeIcons[type],
 }));
 

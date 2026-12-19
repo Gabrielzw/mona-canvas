@@ -2,7 +2,7 @@ export type ThemeMode = "dark" | "light" | "system";
 
 export type ResolvedTheme = "dark" | "light";
 
-export type AppView = "projects" | "canvas" | "settings";
+export type AppView = "projects" | "canvas" | "assets" | "settings";
 
 export interface AppSettings {
   theme: ThemeMode;

@@ -11,6 +11,59 @@ struct Fixture {
     project: String,
 }
 
+#[test]
+fn local_frame_jobs_preserve_real_first_middle_last_and_feed_video() {
+    use crate::media::{ffmpeg, import_project_media};
+    let f = Fixture::new();
+    let clip = f.paths.cache_dir.join("测试 clip.mp4");
+    let status = std::process::Command::new(ffmpeg::binary().unwrap())
+        .args(["-loglevel","error","-f","lavfi","-i",
+            "color=red:s=160x90:r=4:d=1[r];color=green:s=160x90:r=4:d=1[g];color=blue:s=160x90:r=4:d=0.25[b];[r][g][b]concat=n=3:v=1:a=0",
+            "-c:v","mpeg4"]).arg(&clip).status().unwrap();
+    assert!(status.success());
+    let asset = import_project_media(&f.paths, &f.db, &f.project, &clip, None).unwrap();
+    assert!(asset.thumb_path.is_some());
+    assert_eq!((asset.width, asset.height), (Some(160), Some(90)));
+    let (send, recv) = std::sync::mpsc::channel();
+    let q = Queue::start(f.db.clone(), f.paths.clone(), move |t| {
+        let _ = send.send(t);
+    })
+    .unwrap();
+    for (mode, channel) in [("first", 0), ("at", 1), ("last", 2)] {
+        let raw = json!({"schema_version":1,"nodes":[
+            {"id":"source","type":"videoInput","data":{"assetId":asset.asset_id}},
+            {"id":"still","type":"frame","data":{"mode":mode,"seconds":"1.25","title":"抽帧"}},
+            {"id":"next","type":"video","data":{"prompt":"继续","duration":"5"}}
+        ],"edges":[{"source":"source","target":"still","targetHandle":"in"},
+                    {"source":"still","target":"next","targetHandle":"first"}]})
+        .to_string();
+        f.db.save_project_canvas(&f.project, &raw, "{}", 1, None)
+            .unwrap();
+        q.run(&f.project, "still", false).unwrap();
+        loop {
+            let t = recv.recv_timeout(Duration::from_secs(10)).unwrap();
+            if t.finished_at.is_none() {
+                continue;
+            }
+            assert_eq!(t.status, "succeeded", "{:?}", t.error);
+            break;
+        }
+        let outputs = f.db.outputs(&f.project).unwrap();
+        let current = outputs.iter().find(|o| o.active).unwrap();
+        let pixel = image::open(&current.file_path)
+            .unwrap()
+            .to_rgb8()
+            .get_pixel(1, 1)
+            .0;
+        assert!(
+            pixel[channel] > 100 && pixel[(channel + 1) % 3] < 15 && pixel[(channel + 2) % 3] < 15
+        );
+        let plans = graph::plan(&raw, "next", false, &Settings::default(), &outputs).unwrap();
+        assert!(matches!(&plans[0].job.first,Some(Picture::Output(id)) if id==&current.id));
+    }
+    assert_eq!(f.db.list_project_assets(&f.project).unwrap().len(), 4);
+}
+
 impl Fixture {
     fn new() -> Self {
         let paths =

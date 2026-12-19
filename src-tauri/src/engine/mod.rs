@@ -98,7 +98,10 @@ impl Queue {
             &self.db.outputs(project)?,
         )?;
         for chat in [true, false] {
-            if plans.iter().any(|p| (p.job.kind == Kind::Llm) == chat) {
+            if plans
+                .iter()
+                .any(|p| p.job.frame.is_none() && (p.job.kind == Kind::Llm) == chat)
+            {
                 saved.key(chat, saved.settings.url(chat), None)?;
             }
         }
@@ -167,7 +170,7 @@ impl Queue {
                 let result = tokio::select! {
                     biased;
                     _ = token.cancelled() => Ok(()),
-                    result = queue.execute(&t, &job) => result,
+                    result = queue.execute(&t, &job, token.clone()) => result,
                 };
                 if let Err(err) = result {
                     if let Err(e) = queue.db.stop(&t.id, Some(&err.to_string()), false) {
@@ -190,14 +193,58 @@ impl Queue {
         pic: &Option<Picture>,
     ) -> AppResult<Option<String>> {
         let Some(pic) = pic else { return Ok(None) };
-        let path = self.db.picture(&t.project_id, pic)?.canonicalize()?;
+        let path = self
+            .db
+            .media_path(&t.project_id, pic, "image")?
+            .canonicalize()?;
         if !path.starts_with(self.paths.project_root(&t.project_id)?.canonicalize()?) {
             return Err(AppError::Ai("图片不在当前项目内".into()));
         }
         Ok(Some(p.prepare_image(&path, kind).await?))
     }
 
-    async fn execute(&self, t: &Task, job: &Job) -> AppResult<()> {
+    async fn execute(&self, t: &Task, job: &Job, token: CancellationToken) -> AppResult<()> {
+        if let Some((video, mode)) = &job.frame {
+            let dirs = self.paths.ensure_project_dirs(&t.project_id)?;
+            let src = self
+                .db
+                .media_path(&t.project_id, video, "video")?
+                .canonicalize()?;
+            if !src.starts_with(dirs.root.canonicalize()?) {
+                return Err(AppError::Ai("视频不在当前项目内".into()));
+            }
+            self.db.advance(&t.id, "submitting", 5, None)?;
+            self.emit(&t.id);
+            let mode = *mode;
+            let files = files::Files {
+                path: dirs.outputs.join(format!("{}.png", t.id)),
+                thumb: Some(dirs.thumbnails.join(format!("{}.jpg", t.id))),
+                text: None,
+                committed: false,
+            };
+            let mut result = tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
+                // Clear a possibly incomplete frame from a previous interrupted attempt.
+                if files.path.exists() {
+                    std::fs::remove_file(&files.path)?;
+                }
+                crate::media::ffmpeg::extract(&src, &files.path, mode, &token)?;
+                crate::media::generate_image_thumbnail(&files.path, files.thumb.as_ref().unwrap())
+                    .map_err(AppError::Ai)?;
+                Ok(files)
+            })
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))??;
+            self.db.finish(
+                t,
+                job,
+                "",
+                &result.path.to_string_lossy(),
+                result.thumb.as_ref().and_then(|v| v.to_str()),
+                None,
+            )?;
+            result.committed = true;
+            return Ok(());
+        }
         let saved = self.db.provider()?;
         let key = saved.key(job.kind == Kind::Llm, job.url(), None)?;
         let provider = Provider::new(job.settings.clone(), key)?;

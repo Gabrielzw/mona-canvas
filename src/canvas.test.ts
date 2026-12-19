@@ -6,6 +6,8 @@ import { saveProjectCanvas, saveProjectViewport, importProjectMedia, saveAssetTh
 import { attachReference, flushCanvasWithImports, importMediaIntoExistingNode, importMediaIntoNewNodes } from "@/lib/import-media";
 import { queuePoster } from "@/lib/video-thumb";
 import { dropPort, validateConnection } from "@/lib/ports";
+import { instantiate, portableGraph } from "@/lib/templates";
+import { matchesAsset, type Asset } from "@/lib/library";
 import { useCanvasStore } from "@/stores/canvas";
 import type { ImportedMedia, MonaNode, ProjectDetail } from "@/types/canvas";
 
@@ -99,6 +101,56 @@ const picture: ImportedMedia = {
   kind: "image", name: "image.png", filePath: "image.png", assetId: "asset",
   thumbPath: "thumb.png", width: 720, height: 480, sizeBytes: 120,
 };
+
+it("allows one video per frame, and frame results can feed image ports", () => {
+  const video = createNode("videoInput", pos);
+  const frame = createNode("frame", pos);
+  const next = createNode("video", pos);
+  const nodes = [video, frame, next, text];
+  expect(validateConnection(nodes, video.id, "out", frame.id, "in").valid).toBe(true);
+  expect(validateConnection(nodes, text.id, "out", frame.id, "in").valid).toBe(false);
+  expect(validateConnection(nodes, next.id, "out", frame.id, "in", [
+    { id: "v", source: video.id, target: frame.id, targetHandle: "in" },
+  ]).valid).toBe(false);
+  expect(validateConnection(nodes, frame.id, "out", next.id, "first").valid).toBe(true);
+});
+
+it("exports group contents without runtime data and remaps only internal edges on each insert", () => {
+  const group = { ...createNode("group", pos), selected: true, width: 900 };
+  const image = createNode("imageInput", pos);
+  Object.assign(image.data, { filePath: "secret.jpg", assetId: "old", apiKey: "private", progress: 25 });
+  const gen = createNode("video", { x: 400, y: 0 });
+  const outside = createNode("text", { x: 1000, y: 0 });
+  const nodes = [group, image, gen, outside];
+  const edges = [{ id: "a", source: image.id, target: gen.id, targetHandle: "first" },
+    { id: "b", source: outside.id, target: gen.id, targetHandle: "in" }];
+  const info = { name: "续写", description: "模板说明", recommended: "5s" };
+  const { graph, refs } = portableGraph(nodes, edges, true, true, info);
+  expect(refs).toEqual({ 1: "old" });
+  expect(JSON.stringify(graph)).not.toMatch(/secret|private|progress|old|assetId/);
+  expect(graph.nodes).toHaveLength(3);
+  expect(graph.edges).toHaveLength(1);
+  const a = instantiate(graph, { 1: picture });
+  const b = instantiate(graph, {}, a.nodes);
+  expect(b.nodes[1].data.assetId).toBeUndefined();
+  expect(a.nodes[1].data.assetId).toBe(picture.assetId);
+  expect(a.edges[0]).toMatchObject({ source: a.nodes[1].id, target: a.nodes[2].id, targetHandle: "first" });
+  expect(b.edges[0].source).not.toEqual(a.edges[0].source);
+  state().insertWorkflow(a);
+  state().undo();
+  expect(state().nodes).toEqual([text]);
+  expect(state().edges).toHaveLength(0);
+  state().redo();
+  expect(state().edges).toEqual(a.edges);
+  graph.edges[0].port = "in";
+  expect(() => instantiate(graph, {})).toThrow("不兼容");
+});
+
+it("combines exact tags with node name and partial text", () => {
+  const asset = { name: "风景.png", tags: ["场景", "Dark"], meta: {} } as Asset;
+  expect(matchesAsset(asset, "#dark 镜头 风景", "镜头02")).toBe(true);
+  expect(matchesAsset(asset, "#场", "镜头02")).toBe(false);
+});
 
 it("keeps outgoing edges when uploading into an empty generator and restores the job on undo", async () => {
   const image = createNode("image", pos);

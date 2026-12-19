@@ -295,9 +295,19 @@ mona-canvas/
 - `pnpm test` 与 `cargo test --manifest-path src-tauri/Cargo.toml` 覆盖端口、队列恢复、版本切换和本地 HTTP 模拟链路。真实账号权限、计费与成片质量需用自有密钥验证。
 
 ### Phase 3：素材库、FFmpeg 抽帧与模板
-- [ ] 实现双层素材库（项目素材 / 全局角色场景资产）与标签检索
-- [ ] 集成 FFmpeg Sidecar：自动生成视频封面、抽首帧/尾帧节点
-- [ ] 实现工作流模板导出/导入（JSON 脱敏与复用）
+- [x] 实现双层素材库（项目素材 / 全局角色场景资产）与标签检索
+- [x] 集成 FFmpeg Sidecar：自动生成视频封面、抽首帧/尾帧节点
+- [x] 实现工作流模板导出/导入（JSON 脱敏与复用）
+
+**使用与验证**
+
+- 顶部「素材库」可在当前项目与全局资产间切换。点击铅笔编辑名称和标签，用 `#角色 夜景` 组合检索标签和关键词。项目卡片上的地球图标可复制素材到全局，文件夹图标定位原文件。全局还可保存提示词片段。全局媒体加入画布时复制到项目 `inputs/`，源项目删除后仍可复用。
+- SQLite 升级至 v3：已有图像、视频输出自动登记为项目素材，不重复复制文件；新增全局提示词表 `snippets`。画布仍为 `schema_version: 1`。
+- 视频输入或生成节点右侧 `+` →「抽帧」→ 首帧、尾帧或指定秒数 →「抽帧」。本地任务不需要 API Key，PNG 和封面分别保存到项目 `outputs/` 与 `thumbnails/`。可切换历史版本，连接下一镜头的首帧端口，或按 `Ctrl+Shift+Enter` 连同下游一起运行。
+- 画布底部「模板」可导出整图或选区（含选中分组内成员），填写说明与推荐参数，按需打包静态参考图。模板使用内部序号连接节点，过滤运行状态、密钥与本地路径。参考图重新编码为 PNG，合计最多 32 MB；模板文件最多 48 MB。视频及未打包的图片输入需重新指定素材。
+- 「导入模板」选择 `.monacanvas.json`，校验通过后保存至工作空间 `templates/`。项目页可「用模板新建」，画布上可「插入画布」并一次撤销。导入不会自动提交生成任务。
+- Windows x64 构建：可将目标平台的静态 FFmpeg 放在 `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe`，或设置 `MONA_FFMPEG` 指向可执行文件。首次本机构建没有预置文件时从 `PATH` 复制。二进制不入 Git，Tauri 将其随安装包分发；运行时只调用应用同目录的 `ffmpeg.exe`。
+- `pnpm test`、`pnpm build`、`cargo test --manifest-path src-tauri/Cargo.toml` 覆盖前端、数据库升级、跨项目复用、模板脱敏与恢复、真实三色视频抽帧；`pnpm tauri build --debug --bundles nsis` 验证 Windows 打包。
 
 ### Phase 4：分镜合成与体验打磨（V2）
 - [ ] 分镜列表视图（拖拽排序、简单裁剪）+ FFmpeg 一键拼接导出 MP4

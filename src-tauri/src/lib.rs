@@ -8,6 +8,7 @@ pub mod security;
 mod workspace;
 
 use crate::commands::ai::*;
+use crate::commands::library::*;
 use crate::commands::projects::{
     create_project, delete_project, duplicate_project, get_project, import_project_media,
     list_projects, open_project_folder, rename_project, save_asset_thumbnail, save_project_canvas,
@@ -17,6 +18,7 @@ use crate::commands::system::{
     ensure_probe_file, get_settings, get_system_info, open_data_folder, schedule_workspace,
     update_settings, write_probe_log,
 };
+use crate::commands::templates::*;
 use crate::config::{resolve_data_paths, DataPaths};
 use crate::db::Database;
 use tauri::{Emitter, Manager};
@@ -108,6 +110,16 @@ pub fn run() {
             save_project_canvas,
             save_project_viewport,
             import_project_media,
+            list_library,
+            edit_asset,
+            save_snippet,
+            import_global,
+            transfer_asset,
+            reveal_asset,
+            export_template,
+            import_template,
+            list_templates,
+            unpack_template,
             save_asset_thumbnail,
             open_project_folder
         ])

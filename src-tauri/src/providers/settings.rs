@@ -123,6 +123,17 @@ pub struct PublicSettings {
 }
 
 impl Saved {
+    pub(crate) fn template_secrets(&self) -> AppResult<Vec<String>> {
+        Ok([
+            security::read(&self.key_ref)?,
+            security::read(&self.chat_ref)?,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect())
+    }
+
     pub fn public(&self) -> AppResult<PublicSettings> {
         Ok(PublicSettings {
             settings: self.settings.clone(),

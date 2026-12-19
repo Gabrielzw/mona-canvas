@@ -31,7 +31,7 @@ export interface Task {
   id: string;
   projectId: string;
   nodeId: string;
-  kind: AiKind;
+  kind: AiKind | "frame";
   title: string;
   model: string;
   status: keyof typeof statusLabels;

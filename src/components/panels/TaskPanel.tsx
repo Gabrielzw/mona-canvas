@@ -30,8 +30,8 @@ function Row({ task, now }: { task: Task; now: number }) {
         {new Date(task.createdAt).toLocaleString()}
         {task.status !== "succeeded" &&
           <Button size="xs" className="rounded-full" variant="secondary" onClick={() => taskAction(task)}
-            title={active ? "停止本地处理，远端任务可能继续计费" : task.resumable ? "查询原任务，不会再次提交" : "按原参数重新提交，可能产生费用"}>
-            {active ? "取消" : task.resumable ? "继续查询" : "重新提交"}
+            title={task.kind === "frame" ? "本地抽帧" : active ? "停止本地处理，远端任务可能继续计费" : task.resumable ? "查询原任务，不会再次提交" : "按原参数重新提交，可能产生费用"}>
+            {active ? "取消" : task.kind === "frame" ? "重新抽帧" : task.resumable ? "继续查询" : "重新提交"}
           </Button>}
       </div>
     </li>
@@ -43,7 +43,7 @@ export function TaskPanel({ projectId }: { projectId: string }) {
   const [now, setNow] = useState(Date.now);
   const tasks = useTasks((s) => s.tasks);
   const pending = tasks.filter((t) => !t.finishedAt).length;
-  const source = useCanvasStore((s) => s.nodes.find((n) => n.selected && (n.type === "text" || n.type === "imageInput"))?.id);
+  const source = useCanvasStore((s) => s.nodes.find((n) => n.selected && (n.type === "text" || n.type === "imageInput" || n.type === "videoInput"))?.id);
   useEffect(() => {
     if (!open || !pending) return;
     setNow(Date.now());

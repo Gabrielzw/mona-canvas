@@ -19,6 +19,10 @@ export function dropPort(nodes: MonaNode[], source: string, target: string, hand
 }
 
 export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
+  frame: [
+    { id: "in", label: "视频", type: "video", direction: "input" },
+    { id: "out", label: "抽帧图", type: "image", direction: "output" },
+  ],
   llm: [prompt, reference, { id: "out", label: "文本", type: "text", direction: "output" }],
   image: [prompt, reference, { id: "out", label: "图片", type: "image", direction: "output" }],
   video: [
@@ -93,6 +97,9 @@ export function validateConnection(
     };
   }
 
+  if (inPort.type === "video" && existingEdges.some(edge => edge.target === targetId)) {
+    return { valid: false, reason: "抽帧节点只能连接一个视频" };
+  }
   if (inPort.type === "image") {
     const connected = existingEdges.filter((edge) => edge.target === targetId);
     if (connected.some((edge) => edge.targetHandle === inPort.id)) {

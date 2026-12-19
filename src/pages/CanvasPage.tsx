@@ -88,7 +88,7 @@ function CanvasWorkspace() {
   const minimapNodeColor = useCallback((node: MonaNode) => {
     if (node.type === "note") return "var(--note-border)";
     if (node.type === "group") return "var(--group-border)";
-    if (node.type === "imageInput" || node.type === "image") return "var(--port-image)";
+    if (node.type === "imageInput" || node.type === "image" || node.type === "frame") return "var(--port-image)";
     if (node.type === "videoInput" || node.type === "video") return "var(--port-video)";
     return "var(--muted-foreground)";
   }, []);

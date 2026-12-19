@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { catalog, NodeChoices } from "@/components/nodes/NodeChoices";
+import { TemplateDialog } from "@/components/panels/Templates";
 import { bounds } from "@/lib/canvas-geometry";
 import { importMediaIntoNewNodes } from "@/lib/import-media";
 import { pickMediaFiles } from "@/lib/ipc";
@@ -148,6 +149,7 @@ export function CanvasDock() {
           <Plus className="size-3.5" />
           <span>节点</span>
         </button>
+        {projectId && <TemplateDialog projectId={projectId} />}
 
         <DockIconButton
           onClick={undo}

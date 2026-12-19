@@ -112,7 +112,7 @@ impl Database {
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND node_id=?2 AND finished_at IS NULL)",
                 params![project,p.node],|r|r.get::<_,bool>(0))? {return Err(AppError::Ai("节点已有任务，请等待完成或先取消".into()));}
             tx.execute("INSERT INTO tasks(id,project_id,node_id,provider,model,task_type,status,input_json,created_at,external_task_id)
-                VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,?9)",params![p.id,project,p.node,p.job.url(),p.job.model,p.job.kind.name(),serde_json::to_string(&p.job)?,Utc::now().to_rfc3339(),resume])?;
+                VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,?9)",params![p.id,project,p.node,p.job.url(),p.job.model,if p.job.frame.is_some() {"frame"} else {p.job.kind.name()},serde_json::to_string(&p.job)?,Utc::now().to_rfc3339(),resume])?;
         }
         tx.commit()?;
         Ok(())
@@ -128,12 +128,12 @@ impl Database {
             return Err(AppError::Ai("请从失败的上游节点重新运行下游".into()));
         }
         let current = self.provider()?.settings;
-        if current.url(job.kind == Kind::Llm) != job.url() {
+        if job.frame.is_none() && current.url(job.kind == Kind::Llm) != job.url() {
             return Err(AppError::Ai(
                 "服务地址已更改，请切回原站点重试，或在画布上重新运行".into(),
             ));
         }
-        if t.external.is_none() {
+        if t.external.is_none() && job.frame.is_none() {
             job.settings = current;
         }
         let id = Uuid::new_v4().to_string();
@@ -169,6 +169,8 @@ impl Database {
     }
 
     pub fn recover(&self) -> AppResult<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE tasks SET status='pending',progress=0 WHERE finished_at IS NULL AND task_type='frame'", [])?;
         // Never repeat a possibly billed POST if the process died before the ID was committed.
         self.conn.lock().unwrap().execute(
             "UPDATE tasks SET status='failed',finished_at=?1,
@@ -220,9 +222,14 @@ impl Database {
             return Err(AppError::Ai("任务已停止".into()));
         }
         tx.execute("UPDATE node_outputs SET is_active=0 WHERE project_id=?1 AND node_id=?2 AND is_active=1",params![t.project_id,t.node_id])?;
-        let snapshot = serde_json::json!({"model":job.model,"temperature":job.temperature,"duration":job.duration,"size":job.size});
+        let snapshot = serde_json::json!({"model":job.model,"temperature":job.temperature,"duration":job.duration,"size":job.size,"frame":job.frame.as_ref().map(|(_,mode)|mode)});
         tx.execute("INSERT INTO node_outputs(id,project_id,node_id,task_id,type,file_path,thumb_path,prompt_snapshot,params_json,created_at,text_value)
             VALUES(?1,?2,?3,?1,?4,?5,?6,?7,?8,?9,?10)",params![t.id,t.project_id,t.node_id,if job.kind==Kind::Llm {"text"}else{job.kind.name()},path,thumb,prompt,snapshot.to_string(),now,text])?;
+        if job.kind != Kind::Llm {
+            tx.execute("INSERT INTO assets(id,scope,project_id,type,file_path,thumb_path,name,meta_json,created_at)
+                VALUES(?1,'project',?2,?3,?4,?5,?6,json_object('nodeId',?7),?8)",
+                params![t.id,t.project_id,job.kind.name(),path,thumb,job.title,t.node_id,now])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -265,7 +272,7 @@ impl Database {
         )?)
     }
 
-    pub fn picture(&self, project: &str, pic: &Picture) -> AppResult<PathBuf> {
+    pub fn media_path(&self, project: &str, pic: &Picture, kind: &str) -> AppResult<PathBuf> {
         let (table, id) = match pic {
             Picture::Asset(id) => ("assets", id),
             Picture::Output(id) => ("node_outputs", id),
@@ -275,14 +282,12 @@ impl Database {
             .lock()
             .unwrap()
             .query_row(
-                &format!(
-                    "SELECT file_path FROM {table} WHERE project_id=?1 AND id=?2 AND type='image'"
-                ),
-                params![project, id],
+                &format!("SELECT file_path FROM {table} WHERE project_id=?1 AND id=?2 AND type=?3"),
+                params![project, id, kind],
                 |r| r.get(0),
             )
             .optional()?;
         path.map(PathBuf::from)
-            .ok_or_else(|| AppError::Ai("找不到当前项目中的参考图".into()))
+            .ok_or_else(|| AppError::Ai("找不到当前项目中的素材".into()))
     }
 }

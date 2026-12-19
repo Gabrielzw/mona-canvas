@@ -413,10 +413,12 @@ impl Database {
             "UPDATE assets SET thumb_path = ?1 WHERE id = ?2 AND scope = 'project' AND project_id = ?3",
             params![thumb_path, asset_id, project_id],
         )?;
-        if changed == 0 && conn.execute(
-            "UPDATE node_outputs SET thumb_path=?1 WHERE id=?2 AND project_id=?3 AND type='video'",
+        let outputs = conn.execute(
+            "UPDATE node_outputs SET thumb_path=?1 WHERE project_id=?3 AND type='video'
+              AND (id=?2 OR file_path=(SELECT file_path FROM assets WHERE id=?2 AND project_id=?3))",
             params![thumb_path,asset_id,project_id],
-        )? == 0 {
+        )?;
+        if changed + outputs == 0 {
             return Err(AppError::NotFound(format!(
                 "Asset '{asset_id}' not found in project '{project_id}'"
             )));

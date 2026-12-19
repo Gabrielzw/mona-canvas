@@ -10,7 +10,7 @@ use tauri::State;
 use uuid::Uuid;
 
 // Serialize filesystem changes independently from SQLite and the window thread.
-static MEDIA_IO: Mutex<()> = Mutex::new(());
+pub(super) static MEDIA_IO: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 pub fn list_projects(state: State<'_, AppState>) -> AppResult<Vec<ProjectSummary>> {

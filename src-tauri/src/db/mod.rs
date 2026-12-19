@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
-const DB_VERSION: i32 = 2;
+const DB_VERSION: i32 = 3;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -142,14 +142,31 @@ impl Database {
             if version < 1 {
                 tx.execute_batch(MIGRATION_V1)?;
             }
-            tx.execute_batch(
-                "
+            if version < 2 {
+                tx.execute_batch(
+                    "
                 ALTER TABLE node_outputs ADD COLUMN text_value TEXT;
                 CREATE UNIQUE INDEX idx_active_task ON tasks(project_id,node_id)
                     WHERE finished_at IS NULL;
                 CREATE INDEX idx_output_task ON node_outputs(task_id);
             ",
-            )?;
+                )?;
+            }
+            if version < 3 {
+                tx.execute_batch("
+                    CREATE TABLE snippets (
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL, content TEXT NOT NULL,
+                        tags_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+                    );
+                    INSERT INTO assets(id,scope,project_id,type,file_path,thumb_path,name,meta_json,created_at)
+                    SELECT o.id,'project',o.project_id,o.type,o.file_path,o.thumb_path,
+                        COALESCE(json_extract(t.input_json,'$.title'),o.node_id),
+                        json_object('nodeId',o.node_id),o.created_at
+                    FROM node_outputs o LEFT JOIN tasks t ON t.id=o.task_id
+                    WHERE o.type IN ('image','video') AND o.file_path IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.project_id=o.project_id AND a.file_path=o.file_path);
+                ")?;
+            }
             tx.pragma_update(None, "user_version", DB_VERSION)?;
             tx.commit()?;
         }
@@ -215,6 +232,26 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrade_v2_indexes_existing_media_without_copying_files_or_text() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let project = db.create_project("原项目").unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch("DROP TABLE snippets; PRAGMA user_version=2;")
+                .unwrap();
+            conn.execute("INSERT INTO node_outputs(id,project_id,node_id,type,file_path,created_at)
+                VALUES('one',?1,'clip','video','video.mp4','now'),('two',?1,'llm','text','story.txt','now')",
+                [&project.id]).unwrap();
+        }
+        db.migrate().unwrap();
+        db.migrate().unwrap();
+        let rows = db.list_project_assets(&project.id).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].file_path, "video.mp4");
+        assert_eq!(rows[0].name, "clip");
+    }
 
     #[test]
     fn initializes_schema_and_persists_settings() {

@@ -72,7 +72,9 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
   const url = toAssetUrl(data.filePath);
   const asset = data.assetId;
   useEffect(() => {
-    if (!video || !asset || !projectId || !url || poster) return;
+    // The sidecar supplies normal covers. Only use a WebView decoder on demand
+    // for legacy assets or codecs that did not produce a poster.
+    if (!video || !asset || !projectId || !url || poster || (!selected && !hover)) return;
     let active = true;
     void queuePoster(projectId, asset, url, () => active).then(meta => {
       if (!active) return;
@@ -84,7 +86,7 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
       }
     });
     return () => { active = false; };
-  }, [asset, generated, id, poster, projectId, url, video]);
+  }, [asset, generated, hover, id, poster, projectId, selected, url, video]);
   useEffect(() => () => stopVideoPlayback(id), [id]);
   useEffect(() => { if (!selected) stopVideoPlayback(id); }, [selected, id]);
   const original = !video && (hover || selected) && !failed;
@@ -101,7 +103,7 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
     </> : <>
       {poster && !broken ? <img draggable={false} loading="lazy" src={toAssetUrl(poster)} alt={data.title}
         onError={() => setBroken(true)} /> : <span className="absolute bottom-3 text-xs text-muted-foreground">
-        {video ? broken ? "无法加载封面" : "正在生成封面" : failed ? "图片无法加载" : "悬停查看原图"}
+        {video ? broken ? "无法加载封面" : selected || hover ? "正在生成封面" : "悬停生成封面" : failed ? "图片无法加载" : "悬停查看原图"}
       </span>}
       {original && <img draggable={false} decoding="async" src={url} alt={data.title} onError={() => setFailed(true)} />}
       {video && <button title="播放视频" className="nodrag relative rounded-full bg-media/70 p-3" onClick={() => {

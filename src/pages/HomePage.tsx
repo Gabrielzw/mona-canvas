@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
+import { TemplateLibrary } from "@/components/panels/Templates";
 import { Button } from "@/components/ui/button";
 import { isDesktopRuntime, openProjectFolder, toAssetUrl } from "@/lib/ipc";
 import { TRANSITION_PANEL } from "@/lib/motion";
@@ -164,7 +165,7 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索项目..."
+                placeholder="搜索项目或模板..."
                 className="h-8 w-52 rounded-full border border-border-strong bg-card pr-3 pl-8 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
               />
             </div>
@@ -247,6 +248,7 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
         )}
 
         {/* Section header */}
+        <TemplateLibrary query={query} onOpenProject={onOpenProject} />
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <h2 className="font-display text-sm font-semibold text-foreground">最近项目</h2>

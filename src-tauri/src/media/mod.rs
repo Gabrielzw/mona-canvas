@@ -1,5 +1,5 @@
 //! Local media import, thumbnail generation, and file helpers.
-//! FFmpeg sidecar integration (video frame extraction / export) is planned for Phase 3.
+pub mod ffmpeg;
 
 use crate::config::{strip_verbatim_prefix, AppError, AppResult, DataPaths};
 use crate::db::projects::NewAssetRecord;
@@ -24,6 +24,7 @@ pub struct ImportedMedia {
     pub thumb_path: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub duration_sec: Option<f64>,
     pub size_bytes: u64,
 }
 
@@ -41,6 +42,24 @@ pub fn import_project_media(
     project_id: &str,
     source_path: &Path,
     expected_kind: Option<&str>,
+) -> AppResult<ImportedMedia> {
+    import_media(
+        data_paths,
+        db,
+        Some(project_id),
+        source_path,
+        expected_kind,
+        None,
+    )
+}
+
+pub fn import_media(
+    data_paths: &DataPaths,
+    db: &Database,
+    project_id: Option<&str>,
+    source_path: &Path,
+    expected_kind: Option<&str>,
+    label: Option<&str>,
 ) -> AppResult<ImportedMedia> {
     if !source_path.is_file() {
         return Err(AppError::NotFound(format!(
@@ -64,28 +83,42 @@ pub fn import_project_media(
         }
     }
 
-    let display_name = source_path
-        .file_name()
-        .and_then(|n| n.to_str())
+    let display_name = label
+        .or_else(|| source_path.file_name().and_then(|n| n.to_str()))
         .unwrap_or("untitled")
         .to_string();
 
-    let dirs = data_paths.ensure_project_dirs(project_id)?;
+    let (inputs, thumbnails) = if let Some(id) = project_id {
+        let dirs = data_paths.ensure_project_dirs(id)?;
+        (dirs.inputs, dirs.thumbnails)
+    } else {
+        let dir = &data_paths.global_assets_dir;
+        fs::create_dir_all(dir.join("thumbnails"))?;
+        (dir.clone(), dir.join("thumbnails"))
+    };
     let asset_id = Uuid::new_v4().to_string();
     let dest_filename = format!("{asset_id}.{}", ext.to_ascii_lowercase());
-    let dest_path = strip_verbatim_prefix(dirs.inputs.join(&dest_filename));
+    let dest_path = strip_verbatim_prefix(inputs.join(&dest_filename));
 
     let size_bytes = fs::copy(source_path, &dest_path).inspect_err(|_| {
         let _ = fs::remove_file(&dest_path);
     })?;
+    let thumbnail = thumbnails.join(format!("{asset_id}.jpg"));
+    let mut duration_sec = None;
     let (width, height, thumb_path) = if kind == "image" {
-        let thumbnail = dirs.thumbnails.join(format!("{asset_id}.jpg"));
         let (w, h, saved) = generate_image_thumbnail(&dest_path, &thumbnail).map_err(|err| {
             let _ = fs::remove_file(&dest_path);
             let _ = fs::remove_file(&thumbnail);
             AppError::InvalidConfig(format!("无法生成图片缩略图: {err}"))
         })?;
         (Some(w), Some(h), Some(saved.to_string_lossy().into_owned()))
+    } else if let Some(poster) = ffmpeg::poster(&dest_path, &thumbnail) {
+        duration_sec = poster.duration;
+        (
+            Some(poster.width),
+            Some(poster.height),
+            Some(thumbnail.to_string_lossy().into_owned()),
+        )
     } else {
         (None, None, None)
     };
@@ -94,6 +127,7 @@ pub fn import_project_media(
     let meta_json = json!({
         "width": width,
         "height": height,
+        "durationSec": duration_sec,
         "sizeBytes": size_bytes,
         "ext": ext.to_ascii_lowercase(),
     })
@@ -101,8 +135,12 @@ pub fn import_project_media(
 
     let insert_result = db.insert_asset(NewAssetRecord {
         id: &asset_id,
-        scope: "project",
-        project_id: Some(project_id),
+        scope: if project_id.is_some() {
+            "project"
+        } else {
+            "global"
+        },
+        project_id,
         kind,
         file_path: &file_path_str,
         thumb_path: thumb_path.as_deref(),
@@ -125,6 +163,7 @@ pub fn import_project_media(
         thumb_path,
         width,
         height,
+        duration_sec,
         size_bytes,
     })
 }
@@ -151,7 +190,7 @@ pub(crate) fn generate_image_thumbnail(
     Ok((w, h, dst_clean))
 }
 
-fn decode_oriented_image(src: &Path) -> Result<DynamicImage, String> {
+pub(crate) fn decode_oriented_image(src: &Path) -> Result<DynamicImage, String> {
     let mut decoder = ImageReader::open(src)
         .map_err(|err| err.to_string())?
         .into_decoder()

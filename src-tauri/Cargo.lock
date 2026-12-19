@@ -1960,6 +1960,7 @@ dependencies = [
  "image",
  "keyring",
  "log",
+ "regex",
  "reqwest",
  "rusqlite",
  "serde",

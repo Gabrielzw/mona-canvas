@@ -120,6 +120,7 @@ interface CanvasState {
 
   // Discrete mutations
   addNodes: (newNodes: MonaNode[]) => void;
+  insertWorkflow: (graph: GraphSnapshot) => void;
   addConnectedNode: (anchorNodeId: string, anchorPort: PortDef, target: MonaNodeType | MonaNode) => void;
   setMediaNode: (id: string, replacement: MonaNode) => void;
   disconnect: (edgeId: string) => void;
@@ -387,6 +388,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       edges: nextEdges,
       past: pushPast(past, snap),
+      future: [],
+    });
+    get().scheduleSave();
+  },
+
+  insertWorkflow: (graph) => {
+    const { nodes, edges, past } = get();
+    set({
+      nodes: [...nodes.map(n => n.selected ? { ...n, selected: false } : n),
+        ...graph.nodes.map(n => ({ ...n, selected: true }))],
+      edges: [...edges.map(e => e.selected ? { ...e, selected: false } : e), ...graph.edges],
+      past: pushPast(past, cloneGraphSnapshot(nodes, edges)),
       future: [],
     });
     get().scheduleSave();

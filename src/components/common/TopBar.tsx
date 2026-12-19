@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { ChevronDown, FolderKanban, Settings, Workflow } from "lucide-react";
+import { ChevronDown, FolderKanban, Images, Settings, Workflow } from "lucide-react";
 import { ThemeToggle } from "@/components/common/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
 import { SPRING_LAYOUT } from "@/lib/motion";
@@ -12,6 +12,7 @@ import type { AppView } from "@/types/system";
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Workflow }[] = [
   { id: "projects", label: "项目", icon: FolderKanban },
   { id: "canvas", label: "画布", icon: Workflow },
+  { id: "assets", label: "素材库", icon: Images },
   { id: "settings", label: "设置", icon: Settings },
 ];
 

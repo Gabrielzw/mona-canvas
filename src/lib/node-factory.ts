@@ -10,7 +10,7 @@ function makeId(prefix: string): string {
 
 export const nodeLabels = {
   llm: "文本生成", text: "文本", image: "图片", imageInput: "图片",
-  video: "视频", videoInput: "视频", note: "便签", group: "分组",
+  video: "视频", videoInput: "视频", frame: "抽帧", note: "便签", group: "分组",
 };
 
 export function aspectRatio(size: string) {
@@ -34,6 +34,11 @@ export function numberTitle(node: MonaNode, nodes: MonaNode[]) {
 export function createNode(type: MonaNodeType, position: XYPosition): MonaNode {
   const pos = { x: Math.round(position.x), y: Math.round(position.y) };
   switch (type) {
+    case "frame":
+      return {
+        id: makeId("frame"), type, position: pos, style: { width: 280 },
+        data: { title: nodeLabels.frame, mode: "last", seconds: "0" },
+      };
     case "llm":
     case "image":
     case "video":
@@ -115,6 +120,7 @@ export function createMediaNode(media: ImportedMedia, position: XYPosition): Mon
     style: { width: 358 },
     data: {
       title: media.name.replace(/\.[^.]+$/, "") || "视频输入",
+      durationSec: media.durationSec ?? undefined,
       assetId: media.assetId,
       fileName: media.name,
       filePath: media.filePath,

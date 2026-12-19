@@ -17,7 +17,7 @@ export async function flushCanvasWithImports(): Promise<boolean> {
   return true;
 }
 
-function track(task: Promise<void>) {
+export function track(task: Promise<void>) {
   pending.add(task);
   return task.finally(() => pending.delete(task));
 }
