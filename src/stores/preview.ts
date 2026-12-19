@@ -20,15 +20,21 @@ export interface Preview {
   outputId?: string;
 }
 
-export const useViewer = create<{ item?: Preview; compare?: [string,string] }>(() => ({}));
+export const useViewer = create<{ item?: Preview; compare?: [string,string]; pair?: Preview[] }>(() => ({}));
+export const useEditor = create<{ image?: Preview }>(()=>({}));
+
+export function comparePictures(pair:Preview[]) {
+  stopVideoPlayback();
+  useViewer.setState({item:pair[0],pair,compare:undefined});
+}
 
 export function openViewer(item: Preview, compare?: [string,string]) {
   stopVideoPlayback();
-  useViewer.setState({ item, compare });
+  useViewer.setState({ item, compare, pair:undefined });
 }
 
 export function closeViewer() {
-  useViewer.setState({ item: undefined, compare: undefined });
+  useViewer.setState({ item: undefined, compare: undefined, pair:undefined });
 }
 
 function chime() {

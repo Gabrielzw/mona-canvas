@@ -87,14 +87,14 @@ export function useDefaultModel(kind: Exclude<Task["kind"], "frame">) {
   return defaults?.[kind];
 }
 
-export async function runNode(nodeId: string, downstream = false) {
+export async function runNode(nodeId: string, downstream = false, members?: string[]) {
   const { projectId, showToast } = useCanvasStore.getState();
   if (!projectId) return;
   try {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (!await flushCanvasWithImports() || useCanvasStore.getState().projectId !== projectId) return;
     useTasks.setState({ setupNodeId: undefined });
-    const count = await ai.run(projectId, nodeId, downstream);
+    const count = members ? await ai.group(projectId,members) : await ai.run(projectId, nodeId, downstream);
     showToast(`已加入 ${count} 个任务`);
   } catch (err) {
     if (/API Key|密钥/i.test(String(err))) useTasks.setState({ setupNodeId: nodeId });

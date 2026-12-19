@@ -1,4 +1,5 @@
 //! Local media import, thumbnail generation, and file helpers.
+pub mod edit;
 pub mod ffmpeg;
 pub mod storyboard;
 

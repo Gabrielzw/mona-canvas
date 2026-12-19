@@ -6,6 +6,8 @@ import type { Task } from "@/lib/ai";
 import { importProjectMedia, isDesktopRuntime, pickMediaFiles, toAssetUrl } from "@/lib/ipc";
 import { library, matchesAsset, type Asset } from "@/lib/library";
 import { createMediaNode, createNode } from "@/lib/node-factory";
+import { arrange, bounds } from "@/lib/canvas-geometry";
+import { track } from "@/lib/import-media";
 import { formatBytes, formatDuration } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { useProjectStore } from "@/stores/project";
@@ -24,6 +26,8 @@ export default function AssetsPage() {
   const [revision, refresh] = useState(0);
   const [filter, setFilter] = useState<keyof typeof types>("all");
   const [query, setQuery] = useState("");
+  const [chosen,setChosen] = useState<string[]>([]);
+  const [drag,setDrag] = useState<{x:number;y:number;ids:string[];active:boolean}>();
   const [editing, edit] = useState<Asset | "new">();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -73,8 +77,7 @@ export default function AssetsPage() {
     if (failures.length) setError(`${failures.length} 个失败：${failures[0]}`);
   }
 
-  async function useAsset(asset: Asset) {
-    if (!project) return;
+  async function makeNode(asset:Asset,project:string) {
     const { x, y, zoom } = useCanvasStore.getState().viewport;
     const position = { x: (window.innerWidth / 2 - x) / zoom - 130, y: (window.innerHeight / 2 - y) / zoom - 120 };
     let node: MonaNode;
@@ -89,11 +92,33 @@ export default function AssetsPage() {
       };
       node = createMediaNode(media, position);
     }
+    return node;
+  }
+
+  async function addAssets(ids:string[]) {
+    if(!project || !ids.length) return;
+    const batch:MonaNode[]=[];
+    for(const id of ids){
+      const asset=items.find(a=>a.id===id);
+      if(asset) batch.push(await makeNode(asset,project));
+    }
+    if(!batch.length)return;
     const state = useCanvasStore.getState();
     if (state.projectId !== project || useSettingsStore.getState().activeView !== "assets") return;
     const selected = state.nodes.filter(n => n.selected);
     const target = selected.length === 1 ? selected[0] : undefined;
-    if (target && target.type === node.type && !target.data.assetId && target.type !== "text") state.setMediaNode(target.id, node);
+    const node=batch[0];
+    if(batch.length>1) {
+      const grid=arrange(batch,"网格",false);
+      const added=arrange([...state.nodes.map(n=>({...n,selected:false})),...grid.map(n=>({...n,selected:true}))],"避让重叠",true).slice(state.nodes.length);
+      state.addNodes(added);
+      const boxes=added.map(bounds);
+      const x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));
+      const w=Math.max(...boxes.map(b=>b.x+b.width))-x,h=Math.max(...boxes.map(b=>b.y+b.height))-y;
+      const zoom=Math.max(0.2,Math.min(1,(window.innerWidth-120)/w,(window.innerHeight-260)/h));
+      state.setViewport({x:window.innerWidth/2-(x+w/2)*zoom,y:(window.innerHeight-48)/2-(y+h/2)*zoom,zoom},true);
+    }
+    else if (target && target.type === node.type && !target.data.assetId && target.type !== "text") state.setMediaNode(target.id, node);
     else {
       while (state.nodes.some(n => n.position.x === node.position.x && n.position.y === node.position.y)) {
         node.position.x += 40; node.position.y += 32;
@@ -104,7 +129,19 @@ export default function AssetsPage() {
   }
 
   const draft = editing === "new" ? undefined : editing;
-  return <div ref={page} className="h-full overflow-y-auto px-6 py-8">
+  return <div ref={page} className="h-full overflow-y-auto px-6 py-8"
+    onPointerMove={e=>{
+      if(drag&&!drag.active&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6)setDrag({...drag,active:true});
+    }}
+    onPointerCancel={()=>setDrag(undefined)}
+    onPointerUp={e=>{
+      if(drag?.active&&document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-asset-drop]"))
+        void perform(()=>track(addAssets(drag.ids)));
+      setDrag(undefined);
+    }}>
+    {drag?.active&&<div data-asset-drop className="fixed inset-y-16 right-4 z-40 grid w-52 place-items-center rounded-3xl border-2 border-dashed border-foreground bg-card shadow-lg hover:bg-accent">
+      加入画布 · {drag.ids.length}
+    </div>}
     <div className="mx-auto flex max-w-6xl flex-col gap-5 text-xs">
       <div className="flex items-center justify-between gap-4">
         <div>
@@ -112,6 +149,14 @@ export default function AssetsPage() {
           <p className="mt-1 text-muted-foreground">{global ? "跨项目复用角色、场景和提示词。加入画布时会在项目内保存副本。" : "导入素材、生成结果与抽帧图片自动归档，保留每次输出。"}</p>
         </div>
         <div className="flex gap-2">
+          {!!chosen.length&&<>
+            <Button size="sm" variant="outline" className="rounded-full" onClick={()=>setChosen([])}>取消选择</Button>
+            <Button size="sm" disabled={busy} className="rounded-full" onClick={()=>void perform(()=>track(addAssets(chosen)))}>加入画布 · {chosen.length}</Button>
+            {!global && project && <Button size="sm" variant="outline" disabled={busy} className="rounded-full" onClick={()=>void perform(async()=>{
+              for(const id of chosen)await library.transfer(project,id,true);
+              setNotice(`已复制 ${chosen.length} 项到全局资产`);setChosen([]);
+            })}>复制到全局</Button>}
+          </>}
           {global && <Button className="rounded-full" variant="outline" size="sm" disabled={!desktop || busy} onClick={() => edit("new")}><Plus />提示词</Button>}
           <Button className="rounded-full" size="sm" disabled={!desktop || busy} onClick={() => void perform(upload)}><Upload />{busy ? "处理中…" : "导入本地素材"}</Button>
         </div>
@@ -122,7 +167,7 @@ export default function AssetsPage() {
             className="max-w-56 truncate rounded-full px-4 py-2 text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground disabled:opacity-50"
             onClick={() => {
               if (g === global) return;
-              setGlobal(g); setItems([]); edit(undefined); setQuery(""); setFilter("all"); setError(""); setNotice("");
+              setGlobal(g); setItems([]); setChosen([]); edit(undefined); setQuery(""); setFilter("all"); setError(""); setNotice("");
             }}>{g ? "全局资产" : `项目素材 · ${name ?? "请先打开项目"}`}</button>)}
         </div>
         {Object.entries(types).filter(([key]) => global ? key !== "favorite" : key !== "text").map(([key,label]) =>
@@ -155,14 +200,22 @@ export default function AssetsPage() {
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {!shown.length && <p className="rounded-3xl border border-dashed p-16 text-center text-muted-foreground">
         {!desktop ? "请在桌面端管理本地素材" : items.length ? "没有匹配项，试试其他关键词或类型" : "暂无素材，点击「导入本地素材」添加图片、音频或视频"}</p>}
-      <div className="grid grid-cols-3 gap-4 lg:grid-cols-4">
-        {shown.map(a => <article key={a.id} className="flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-card">
-          <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-muted">
+      <div className="columns-3 gap-4 lg:columns-4">
+        {shown.map(a => <article key={a.id} className={`mb-4 flex min-w-0 break-inside-avoid flex-col overflow-hidden rounded-2xl border bg-card ${chosen.includes(a.id)?"border-foreground":""}`}>
+          <div className={`relative flex min-h-28 items-center justify-center overflow-hidden bg-muted select-none ${project?"cursor-grab":""}`}
+            onPointerDown={e=>{
+              if(busy||!project||e.button!==0||e.target instanceof HTMLInputElement)return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDrag({x:e.clientX,y:e.clientY,ids:chosen.includes(a.id)?chosen:[a.id],active:false});
+            }}>
             {a.kind === "text" ? <p className="line-clamp-4 px-4 leading-relaxed break-all whitespace-pre-wrap">{a.content}</p>
               : a.kind === "audio" ? <Music2 className="text-muted-foreground" />
-              : a.thumbPath ? <img src={toAssetUrl(a.thumbPath)} loading="lazy" className="absolute size-full object-contain" alt={a.name} />
+              : a.thumbPath ? <img draggable={false} src={toAssetUrl(a.thumbPath)} loading="lazy" className="max-h-96 w-full object-contain" alt={a.name} />
                 : <Image className="text-muted-foreground" />}
             <span className="absolute top-2 left-2 rounded-full bg-media/75 px-2 py-1 text-[10px] text-media-foreground">{types[a.kind]}</span>
+            {project && <input type="checkbox" aria-label={`选择 ${a.name}`} checked={chosen.includes(a.id)} disabled={busy}
+              onChange={e=>setChosen(e.target.checked?[...chosen,a.id]:chosen.filter(id=>id!==a.id))}
+              className="absolute top-3 right-3 size-4 accent-foreground"/>}
           </div>
           <div className="flex flex-1 flex-col gap-2 p-3">
             <h3 title={a.name} className="truncate font-display text-sm font-medium">{a.name}</h3>
@@ -172,7 +225,7 @@ export default function AssetsPage() {
             <div className="flex flex-wrap gap-1">{a.tags.map(tag =>
               <button key={tag} className="max-w-full truncate rounded-full bg-muted px-2 py-1 text-[11px]" onClick={() => setQuery(`#${tag}`)}>#{tag}</button>)}</div>
             <div className="mt-auto flex items-center gap-1">
-              <Button size="xs" className="mr-auto rounded-full" disabled={!project || busy} onClick={() => void perform(() => useAsset(a))}>
+              <Button size="xs" className="mr-auto rounded-full" disabled={!project || busy} onClick={() => void perform(() => track(addAssets([a.id])))}>
                 {project ? "加入画布" : "请先打开项目"}</Button>
               {!global && project && <Button size="icon-xs" variant="ghost" title="复制为全局资产" className="rounded-full" disabled={busy}
                 onClick={() => void perform(async () => { await library.transfer(project, a.id, true); setNotice(`已将「${a.name}」复制到全局资产`); })}><Globe /></Button>}

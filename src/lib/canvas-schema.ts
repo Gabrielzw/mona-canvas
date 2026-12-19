@@ -35,12 +35,13 @@ export function cloneGraphSnapshot(nodes: MonaNode[], edges: MonaEdge[]): {
   };
 }
 
-export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"]): string {
+export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"], bookmarks?: CanvasDocument["bookmarks"]): string {
   const doc: CanvasDocument = {
     schema_version: CURRENT_CANVAS_SCHEMA_VERSION,
     nodes: nodes.map(stripNodeEphemeral),
     edges: edges.map(stripEdgeEphemeral),
     storyboard,
+    bookmarks: bookmarks?.length ? bookmarks : undefined,
   };
   return JSON.stringify(doc);
 }
@@ -61,7 +62,9 @@ export function parseCanvasJson(raw: string): CanvasDocument {
       || !Number.isFinite(s.start) || (s.end !== null && !Number.isFinite(s.end)) || typeof s.muted !== "boolean"))) {
     throw new Error("分镜数据损坏，已停止加载以保护原项目");
   }
-  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges), storyboard };
+  const bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter(b => b && typeof b.name === "string"
+    && [b.x,b.y,b.zoom].every(Number.isFinite) && b.zoom > 0) : undefined;
+  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges), storyboard, bookmarks };
 }
 
 export function parseViewportJson(raw: string): CanvasViewport {

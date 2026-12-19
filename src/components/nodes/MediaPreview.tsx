@@ -9,7 +9,8 @@ import { formatBytes, formatDuration } from "@/lib/ports";
 import { queuePoster } from "@/lib/video-thumb";
 import { requestVideoPlayback, stopVideoPlayback, useVideoPlayback } from "@/lib/video-playback";
 import { useCanvasStore } from "@/stores/canvas";
-import { openViewer, usePreferences, useViewer, type Preview } from "@/stores/preview";
+import { openViewer, useEditor, usePreferences, useViewer, type Preview } from "@/stores/preview";
+import { Crop } from "lucide-react";
 import { toggleFavorite, useTasks } from "@/stores/tasks";
 import { library } from "@/lib/library";
 import { TRANSITION_PANEL } from "@/lib/motion";
@@ -77,6 +78,7 @@ export function MediaTools({ item }: { item: Preview }) {
     <button className="cursor-pointer rounded-full p-1.5 hover:bg-media-foreground/15" title={favorite ? "取消收藏" : "收藏"} onClick={() => void toggleFavorite(item.assetId)}><Heart size={13} fill={favorite ? "currentColor" : "none"} /></button>
     <button className="cursor-pointer rounded-full p-1.5 hover:bg-media-foreground/15" title="另存为" onClick={() => void library.saveAs(projectId,item.assetId).catch(e => useCanvasStore.getState().showToast(String(e)))}><Download size={13}/></button>
     <button className="cursor-pointer rounded-full p-1.5 hover:bg-media-foreground/15" title="全屏预览" onClick={() => openViewer(item)}><Expand size={13}/></button>
+    {item.kind==="image" && <button className="cursor-pointer rounded-full p-1.5 hover:bg-media-foreground/15" title="图片工具" onClick={()=>useEditor.setState({image:item})}><Crop size={13}/></button>}
   </div>;
 }
 

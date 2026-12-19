@@ -14,12 +14,12 @@ import {
   parseViewportJson,
   serializeCanvasJson,
 } from "@/lib/canvas-schema";
-import { bounds, groupMembers } from "@/lib/canvas-geometry";
+import { arrange, bounds, groupMembers, refreshGroups, wrapGroup, type Layout } from "@/lib/canvas-geometry";
 import { aspectRatio, createNode, mediaWidth, numberTitle } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport } from "@/lib/ipc";
 import { arePortsCompatible, NODE_PORTS, planConnection } from "@/lib/ports";
 import { useProjectStore } from "@/stores/project";
-import type { MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail, Storyboard } from "@/types/canvas";
+import type { Bookmark, MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail, Storyboard } from "@/types/canvas";
 
 export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
 export type InteractionMode = "select" | "pan";
@@ -81,12 +81,17 @@ function selectedSnapshot(nodes: MonaNode[], edges: MonaEdge[]) {
   const selected = nodes.filter((node) => node.selected);
   if (!selected.length) return null;
   const ids = new Set(selected.map((node) => node.id));
-  return cloneGraphSnapshot(selected, edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)));
+  for (const id of groupMembers(nodes,ids).keys()) ids.add(id);
+  return cloneGraphSnapshot(nodes.filter(n => ids.has(n.id)), edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)));
 }
 
 interface CanvasState {
   projectId: string | null;
   storyboard?: Storyboard;
+  bookmarks: Bookmark[];
+  setBookmarks: (items: Bookmark[]) => void;
+  arrange: (mode: Layout, selection: boolean) => void;
+  groupSelection: () => void;
   setStoryboard: (board: Storyboard) => void;
   nodes: MonaNode[];
   edges: MonaEdge[];
@@ -123,7 +128,7 @@ interface CanvasState {
   // Discrete mutations
   addNodes: (newNodes: MonaNode[]) => void;
   insertWorkflow: (graph: GraphSnapshot) => void;
-  addConnectedNode: (anchorNodeId: string, anchorPort: PortDef, target: MonaNodeType | MonaNode) => void;
+  addConnectedNode: (anchorNodeId: string, anchorPort: PortDef, target: MonaNodeType | MonaNode, drop?: MonaNode["position"]) => void;
   setMediaNode: (id: string, replacement: MonaNode) => void;
   disconnect: (edgeId: string) => void;
   selectNode: (id: string) => void;
@@ -151,6 +156,30 @@ interface CanvasState {
 
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   projectId: null,
+  bookmarks: [],
+  setBookmarks: bookmarks => { set({bookmarks}); get().scheduleSave(); },
+  arrange: (mode, selection) => {
+    const { nodes,edges,past } = get();
+    const next = arrange(nodes,mode,selection);
+    if (!positionsChanged(nodes,next)) return;
+    set({ nodes: refreshGroups(next), past: pushPast(past,cloneGraphSnapshot(nodes,edges)), future: [] });
+    get().scheduleSave();
+  },
+  groupSelection: () => {
+    const { nodes,edges,past } = get();
+    const children = nodes.filter(n => n.selected && n.type !== "group");
+    if (!children.length) return get().showToast("请先选中要分组的节点");
+    const ids = new Set(children.map(n => n.id));
+    const remaining = nodes.flatMap((n): MonaNode[] => {
+      if (n.type !== "group" || !n.data.members) return [n];
+      const members = n.data.members.filter(id => !ids.has(id));
+      return members.length ? [{...n,data:{...n.data,members}}] : [];
+    });
+    const group = wrapGroup(numberTitle(createNode("group",children[0].position),nodes),children);
+    set({nodes:[...refreshGroups(remaining).map(n => n.selected ? {...n,selected:false} : n),{...group,selected:true}],
+      past:pushPast(past,cloneGraphSnapshot(nodes,edges)),future:[]});
+    get().scheduleSave();
+  },
   nodes: [],
   edges: [],
   viewport: { x: 0, y: 0, zoom: 1 },
@@ -178,6 +207,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       projectId: detail.id,
       storyboard: doc.storyboard,
+      bookmarks: doc.bookmarks ?? [],
       nodes: doc.nodes,
       edges: doc.edges,
       viewport,
@@ -202,6 +232,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       projectId: null,
       storyboard: undefined,
+      bookmarks: [],
       nodes: [],
       edges: [],
       viewport: { x: 0, y: 0, zoom: 1 },
@@ -285,7 +316,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         (e) => !removedIds.has(e.source) && !removedIds.has(e.target),
       );
       set({
-        nodes: nextNodes,
+        nodes: refreshGroups(nextNodes),
         edges: nextEdges,
         past: pushPast(state.past, snap),
         future: [],
@@ -296,7 +327,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     if (hasKeyboardPositionChange && positionsChanged(state.nodes, nextNodes)) {
       set({
-        nodes: nextNodes,
+        nodes: refreshGroups(nextNodes),
         past: pushPast(state.past, cloneGraphSnapshot(state.nodes, state.edges)),
         future: [],
       });
@@ -336,7 +367,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     dragMembers.clear();
     const { nodes, past } = get();
     if (positionsChanged(snap.nodes, nodes)) {
-      set({ past: pushPast(past, snap), future: [] });
+      set({ nodes: refreshGroups(nodes), past: pushPast(past, snap), future: [] });
       get().scheduleSave();
     }
   },
@@ -355,7 +386,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const before = snap.nodes.find((node) => node.id === id);
     const after = nodes.find((node) => node.id === id);
     if (before && after && nodeGeometryChanged(before, after)) {
-      set({ past: pushPast(past, snap), future: [] });
+      const resized = after.type==="group" ? nodes.map(n=>n.id===id&&n.type==="group"
+        ? {...n,data:{...n.data,members:undefined}} : n) : refreshGroups(nodes);
+      set({nodes:resized, past: pushPast(past, snap), future: [] });
       get().scheduleSave();
     }
   },
@@ -438,7 +471,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().scheduleSave();
   },
 
-  addConnectedNode: (anchorNodeId, anchorPort, candidate) => {
+  addConnectedNode: (anchorNodeId, anchorPort, candidate, drop) => {
     const { nodes, edges, past } = get();
     const anchor = nodes.find((n) => n.id === anchorNodeId);
     if (!anchor) return;
@@ -462,7 +495,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         y = other.y + Math.max(202, other.height) + 64;
       }
     }
-    newNode.position = { x, y };
+    newNode.position = drop ? { x:drop.x - (anchorPort.direction === "input" ? box.width : 0), y:drop.y-box.height/2 } : { x, y };
 
     const source = anchorPort.direction === "output" ? anchorNodeId : newNode.id;
     const sourceHandle = anchorPort.direction === "output" ? anchorPort.id : matchingPort.id;
@@ -471,7 +504,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     const snap = cloneGraphSnapshot(nodes, edges);
     const deselected = nodes.map((n) => (n.selected ? { ...n, selected: false } : n));
+    const parent = groupMembers(nodes,new Set(nodes.filter(n => n.type==="group").map(n => n.id))).get(anchorNodeId);
     const nextNodes: MonaNode[] = [...(attaching ? nodes : deselected), { ...newNode, selected: !attaching }];
+    if (parent) {
+      const ids = groupMembers(nodes,new Set([parent.id]));
+      nextNodes[nodes.indexOf(parent)] = wrapGroup({...parent,selected:false},[...nodes.filter(n => ids.has(n.id)),newNode]);
+    }
     const check = planConnection(nextNodes, edges, { source, sourceHandle, target, targetHandle });
     if (!check.valid) {
       if (check.reason) get().showToast(check.reason);
@@ -505,7 +543,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (selectedNodeIds.size === 0 && !hasSelectedEdge) return;
 
     const snap = cloneGraphSnapshot(nodes, edges);
-    const nextNodes = nodes.filter((n) => !selectedNodeIds.has(n.id));
+    const nextNodes = refreshGroups(nodes.filter((n) => !selectedNodeIds.has(n.id)));
     const nextEdges = edges.filter(
       (e) => !e.selected && !selectedNodeIds.has(e.source) && !selectedNodeIds.has(e.target),
     );
@@ -523,7 +561,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (!nodes.some((n) => n.id === id)) return;
     const snap = cloneGraphSnapshot(nodes, edges);
     set({
-      nodes: nodes.filter((n) => n.id !== id),
+      nodes: refreshGroups(nodes.filter((n) => n.id !== id)),
       edges: edges.filter((e) => e.source !== id && e.target !== id),
       past: pushPast(past, snap),
       future: [],
@@ -588,7 +626,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (!clipboard) return;
     const snap = cloneGraphSnapshot(nodes, edges);
     const idMap = new Map<string, string>();
-    const offset = 36;
+    const group = clipboard.nodes.find(n => n.type === "group");
+    const offset = group ? Math.max(...nodes.map(n => bounds(n).x+bounds(n).width)) + 96
+      - Math.min(...clipboard.nodes.map(n => n.position.x)) : 36;
 
     const pastedNodes = clipboard.nodes.map((node) => {
       const suffix =
@@ -601,10 +641,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ...node,
         id: newId,
         selected: true,
-        position: { x: node.position.x + offset, y: node.position.y + offset },
+        position: { x: node.position.x + offset, y: node.position.y + (group ? 0 : offset) },
         data: { ...node.data },
       } as MonaNode;
     });
+
+    for (const node of pastedNodes) {
+      if (node.type !== "group") continue;
+      if (node.data.members) node.data.members = node.data.members.flatMap(id => idMap.get(id) ?? []);
+      const match = /^(.*?)(\d+)$/.exec(node.data.title);
+      if (match && match[2].length < 15) {
+        let i = Number(match[2]);
+        do { node.data.title = match[1]+String(++i).padStart(match[2].length,"0"); }
+        while (nodes.some(n => n.data.title === node.data.title));
+      }
+    }
 
     const pastedEdges: MonaEdge[] = clipboard.edges
       .map((edge) => {
@@ -634,7 +685,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       nodes: [...deselected, ...pastedNodes],
       edges: [...edges, ...pastedEdges],
-      ...(duplicate ? {} : { clipboard: nextClipboard }),
+      ...(duplicate || group ? {} : { clipboard: nextClipboard }),
       past: pushPast(past, snap),
       future: [],
     });
@@ -683,7 +734,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const drain = async () => {
       while (owner === session) {
         clearSaveTimer();
-        const { projectId, nodes, edges, storyboard, viewport, saveStatus, hasPendingViewportSave } = get();
+        const { projectId, nodes, edges, storyboard, bookmarks, viewport, saveStatus, hasPendingViewportSave } = get();
         if (!projectId) return true;
         const content = saveStatus === "dirty" || saveStatus === "error";
         if (!content && !hasPendingViewportSave) return true;
@@ -693,7 +744,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             set({ saveStatus: "saving", saveError: null });
             const coverPath = deriveProjectCover(nodes);
             const updatedAt = await saveProjectCanvas({
-              id: projectId, canvasJson: serializeCanvasJson(nodes, edges, storyboard), viewportJson,
+              id: projectId, canvasJson: serializeCanvasJson(nodes, edges, storyboard, bookmarks), viewportJson,
               schemaVersion: CURRENT_CANVAS_SCHEMA_VERSION, coverPath,
             });
             if (session !== owner) return false;

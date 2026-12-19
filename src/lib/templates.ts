@@ -38,6 +38,8 @@ export function portableGraph(nodes: MonaNode[], edges: MonaEdge[], selected: bo
       for (const key of Object.keys(createNode(n.type!, n.position).data)) {
         if (typeof n.data[key] === "string") data[key] = n.data[key];
       }
+      if (n.type === "group" && n.data.color) data.color = n.data.color;
+      if (n.type === "image" && n.data.count) data.count = String(n.data.count);
       const resizable = n.type === "group" || n.type === "note" || n.type === "text";
       return { type: n.type!, ...n.position, data, width: bounds(n).width,
         height: resizable ? bounds(n).height : undefined };
@@ -61,6 +63,8 @@ export function instantiate(graph: Workflow, images: Record<number, ImportedMedi
     for (const key of Object.keys(fresh.data)) {
       if (typeof n.data[key] === "string") node.data[key] = n.data[key];
     }
+    if (node.type === "group" && n.data.color) node.data.color = n.data.color;
+    if (node.type === "image" && [1,2,4,8].includes(Number(n.data.count))) node.data.count = Number(n.data.count);
     if (n.width) node.style = { ...node.style, width: n.width };
     if (n.height && ["group", "note", "text"].includes(n.type)) node.style = { ...node.style, height: n.height };
     return node;

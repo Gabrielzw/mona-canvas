@@ -11,6 +11,10 @@ import { matchesAsset, type Asset } from "@/lib/library";
 import { canvasShots, moveShot, shotFrames } from "@/lib/storyboard";
 import type { Output } from "@/lib/ai";
 import { useCanvasStore } from "@/stores/canvas";
+import { editedNodes } from "@/lib/image-edit";
+import { groupMembers } from "@/lib/canvas-geometry";
+import { promptRange, parseSuggestions } from "@/lib/prompt";
+import { NODE_PORTS } from "@/lib/ports";
 import type { ImportedMedia, MonaNode, ProjectDetail } from "@/types/canvas";
 
 vi.mock("@/lib/ipc", () => ({
@@ -34,6 +38,51 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("splits a board, connects a tile to a video and copies only its group with remapped links", () => {
+  const [group,...tiles] = editedNodes(state().nodes,text.id,[1,2,3,4].map(i=>({...picture,assetId:String(i)})));
+  state().addNodes([group,...tiles]);
+  expect(tiles[0].position.x).toBe(tiles[2].position.x);
+  expect(tiles[0].position.y).toBeLessThan(tiles[2].position.y);
+  state().addConnectedNode(tiles[1].id,NODE_PORTS.imageInput[0],"video",{x:1500,y:150});
+  expect(state().edges[0].targetHandle).toBe("reference");
+  state().selectNode(group.id);
+  state().duplicateSelected();
+  const copy=state().nodes.find(n=>n.data.title==="镜头 02")!;
+  const members=groupMembers(state().nodes,new Set([copy.id]));
+  expect(members.size).toBe(5);
+  expect(state().edges).toHaveLength(2);
+  expect(members.has(state().edges[1].source)&&members.has(state().edges[1].target)).toBe(true);
+  expect(members.has(state().edges[0].source)).toBe(false);
+  state().undo();
+  expect(state().edges).toHaveLength(1);
+  state().undo();
+  expect(state().edges).toHaveLength(0);
+  state().undo();
+  expect(state().nodes).toEqual([text]);
+});
+
+it("keeps books across layout undo and scopes them to the current project",async()=>{
+  state().addNodes([createNode("image",pos),createNode("video",pos)]);
+  const marks=[{name:"第二镜",x:-123,y:100,zoom:0.5}];
+  state().setBookmarks(marks);
+  state().arrange("竖排",true);
+  expect(state().nodes[0].position).toEqual(pos);
+  expect(state().nodes[2].position.y).toBeGreaterThan(0);
+  state().undo();
+  expect(state().nodes[2].position).toEqual(pos);
+  await state().saveNow();
+  expect(parseCanvasJson(vi.mocked(saveProjectCanvas).mock.calls[0][0].canvasJson).bookmarks).toEqual(marks);
+  load("B");
+  expect(state().bookmarks).toEqual([]);
+});
+
+it("retains input markers even across a partial selection and three alternative rewrites",()=>{
+  const source="雨夜 @Image1 回头 {{input}}";
+  const range=promptRange(source,5,11);
+  expect(source.slice(range.start,range.end)).toBe("@Image1 ");
+  expect(parseSuggestions("三种风格",'```json\\n["a","b","c"]\\n```',source)).toEqual(["a","b","c"].map(v=>`@Image1 {{input}} ${v}`));
 });
 
 it("keeps schema and dimensions but drops transient selection and measurement", () => {

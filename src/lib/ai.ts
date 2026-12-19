@@ -60,6 +60,9 @@ export interface Output {
 }
 
 export const ai = {
+  assist: (projectId: string, prompt: string, assetId?: string) =>
+    invoke<string>("assist_prompt",{ projectId,prompt,assetId:assetId ?? null }),
+  group: (projectId: string, members: string[]) => invoke<number>("run_group",{projectId,members}),
   settings: () => invoke<ProviderInfo>("get_provider"),
   save: (settings: ProviderSettings, key: string | null, chatKey: string | null) =>
     invoke<ProviderInfo>("save_provider", { settings, key, chatKey }),

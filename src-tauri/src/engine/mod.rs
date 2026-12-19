@@ -98,12 +98,28 @@ impl Queue {
             &saved.settings,
             &self.db.outputs(project)?,
         )?;
+        self.submit(project, plans)
+    }
+
+    pub fn run_group(&self, project: &str, members: &[String]) -> AppResult<usize> {
+        let plans = graph::plan_scope(
+            &self.db.get_project(project)?.canvas_json,
+            members,
+            false,
+            &self.db.provider()?.settings,
+            &self.db.outputs(project)?,
+        )?;
+        self.submit(project, plans)
+    }
+
+    fn submit(&self, project: &str, plans: Vec<graph::Plan>) -> AppResult<usize> {
+        let saved = self.db.provider()?;
         for chat in [true, false] {
-            if plans
+            if let Some(plan) = plans
                 .iter()
-                .any(|p| p.job.frame.is_none() && (p.job.kind == Kind::Llm) == chat)
+                .find(|p| p.job.frame.is_none() && (p.job.kind == Kind::Llm) == chat)
             {
-                saved.key(chat, saved.settings.url(chat), None)?;
+                saved.key(chat, plan.job.url(), None)?;
             }
         }
         self.db.enqueue(project, &plans, None)?;

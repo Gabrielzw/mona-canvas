@@ -81,7 +81,7 @@ export function TemplateLibrary({ query = "", onOpenProject, onInsert }: {
   </section>;
 }
 
-export function TemplateDialog({ projectId }: { projectId: string }) {
+export function TemplateDialog({ projectId, group, empty }: { projectId: string; group?: {id:string; title:string}; empty?: boolean }) {
   const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -108,7 +108,7 @@ export function TemplateDialog({ projectId }: { projectId: string }) {
     try {
       const { nodes, edges } = state();
       const info = { name: String(form.get("name")).trim(), description: String(form.get("description")), recommended: String(form.get("recommended")) };
-      const payload = portableGraph(nodes, edges, form.get("scope") === "selected", form.has("pack"), info);
+      const payload = portableGraph(group ? nodes.map(n => ({...n,selected:n.id===group.id})) : nodes, edges, !!group || form.get("scope") === "selected", form.has("pack"), info);
       if (await templates.exportFile(projectId, payload)) {
         setOpen(false);
         state().showToast("模板已导出并保存到本地模板库");
@@ -121,10 +121,10 @@ export function TemplateDialog({ projectId }: { projectId: string }) {
     if (value) { setExporting(hasNodes); setError(""); }
     setOpen(value);
   }}>
-    <Dialog.Trigger className="flex h-7 items-center gap-1 rounded-full px-2 text-xs hover:bg-accent"><LayoutTemplate size={14} />模板</Dialog.Trigger>
+    <Dialog.Trigger title={group ? "保存为模板" : "工作流模板"} className="nodrag flex h-7 items-center gap-1 rounded-full px-2 text-xs hover:bg-accent"><LayoutTemplate size={14} />{!group && (empty?"使用模板":"模板")}</Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-background/65" />
-      <Dialog.Content data-canvas-dialog className="surface-glass fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-[520px] -translate-1/2 space-y-4 overflow-auto rounded-2xl p-5 text-xs">
+      <Dialog.Content data-canvas-dialog onClick={e => e.stopPropagation()} className="nodrag nowheel nopan surface-glass fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-[520px] -translate-1/2 space-y-4 overflow-auto rounded-2xl p-5 text-xs">
         <div className="flex items-center justify-between">
           <Dialog.Title className="font-display text-base font-semibold">工作流模板</Dialog.Title>
           <Dialog.Close title="关闭" className="rounded-full p-1 hover:bg-accent"><X size={16} /></Dialog.Close>
@@ -132,18 +132,18 @@ export function TemplateDialog({ projectId }: { projectId: string }) {
         <Dialog.Description className="flex items-center gap-1.5 text-muted-foreground"><LockKeyhole size={13} />
           自动移除密钥、本地路径和运行历史。音频与视频输入保留为空节点。
         </Dialog.Description>
-        <div className="node-segments">
+        {!group && <div className="node-segments">
           <button disabled={busy} aria-pressed={!exporting} onClick={() => setExporting(false)}>导入与复用</button>
           <button disabled={busy || !hasNodes} aria-pressed={exporting} onClick={() => setExporting(true)}>导出模板</button>
-        </div>
+        </div>}
         {exporting ? <form className="flex flex-col gap-3" onSubmit={e => {
           e.preventDefault(); void exportFile(new FormData(e.currentTarget));
         }}>
-          <select name="scope" className="node-field" aria-label="导出范围" defaultValue={selected ? "selected" : "all"}>
+          {!group && <select name="scope" className="node-field" aria-label="导出范围" defaultValue={selected ? "selected" : "all"}>
             <option value="all">整张画布</option>
             <option value="selected" disabled={!selected}>选中节点及分组内成员</option>
-          </select>
-          <input name="name" required maxLength={120} placeholder="模板名称" className="node-field" defaultValue={useProjectStore.getState().activeProjectName ?? ""} />
+          </select>}
+          <input name="name" required maxLength={120} placeholder="模板名称" className="node-field" defaultValue={group?.title ?? useProjectStore.getState().activeProjectName ?? ""} />
           <textarea name="description" placeholder="模板说明 · 用途和使用步骤" className="node-field min-h-20" />
           <input name="recommended" placeholder="推荐参数 · 模型、画幅、时长等" className="node-field" />
           <label className="flex items-center gap-2"><input type="checkbox" name="pack" className="accent-foreground" />打包参考图（静态 PNG，共不超过 32 MB）</label>

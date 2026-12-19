@@ -337,9 +337,20 @@ pub fn plan(
     settings: &Settings,
     outputs: &[Output],
 ) -> AppResult<Vec<Plan>> {
+    plan_scope(raw, &[start.to_owned()], downstream, settings, outputs)
+}
+
+pub fn plan_scope(
+    raw: &str,
+    starts: &[String],
+    downstream: bool,
+    settings: &Settings,
+    outputs: &[Output],
+) -> AppResult<Vec<Plan>> {
     let graph: Graph = serde_json::from_str(raw)?;
     let nodes: HashMap<_, _> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    if nodes.len() != graph.nodes.len() || !nodes.contains_key(start) {
+    if nodes.len() != graph.nodes.len() || starts.iter().any(|id| !nodes.contains_key(id.as_str()))
+    {
         return Err(AppError::Ai("节点不存在或编号重复".into()));
     }
     let mut incoming = HashMap::<_, Vec<_>>::new();
@@ -358,7 +369,7 @@ pub fn plan(
             .push(e.target.as_str());
     }
     let mut scope = HashSet::new();
-    let mut stack = vec![start];
+    let mut stack: Vec<_> = starts.iter().map(String::as_str).collect();
     while let Some(id) = stack.pop() {
         if scope.insert(id) && downstream {
             stack.extend(outgoing.get(id).into_iter().flatten().copied());
@@ -429,6 +440,19 @@ pub fn plan(
     }
     if plans.is_empty() {
         return Err(AppError::Ai("没有可运行的生成节点".into()));
+    }
+    let batches: HashSet<_> = plans
+        .iter()
+        .filter_map(|p| p.job.batch.as_ref().map(|b| &b.id))
+        .collect();
+    if plans
+        .iter()
+        .flat_map(|p| &p.job.dependencies)
+        .any(|id| batches.contains(id))
+    {
+        return Err(AppError::Ai(
+            "组内多图节点有下游任务，请先单独生成并选图，或将数量改为 1 张".into(),
+        ));
     }
     let mut ordered = Vec::new();
     let mut ready = HashSet::new();

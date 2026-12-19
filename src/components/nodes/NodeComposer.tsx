@@ -13,6 +13,7 @@ import type { AiKind, MonaNode } from "@/types/canvas";
 import { Parameters, Picker, type Generator } from "./Parameters";
 import { References } from "./References";
 import { ImageSkills } from "./ImageSkills";
+import { PromptAssistant } from "./PromptAssistant";
 import { VersionStrip } from "./VersionStrip";
 import { OpenSettings, TaskFeedback } from "./TaskFeedback";
 import { currentBatch } from "@/lib/ai";
@@ -175,6 +176,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         </Picker>}
         <Parameters {...generator} frames={frames} />
         {type === "image" && <ImageSkills id={id} />}
+        <PromptAssistant id={id} prompt={data.prompt}/>
         <button className="composer-trigger ml-auto" title="运行含下游 (Ctrl+Shift+Enter)" disabled={!!running.length || !!missing || count > 1} onClick={() => run(true)}><Workflow size={16} /></button>
         {running.length ? <button className="node-primary" title="取消剩余任务" onClick={() => running.forEach(t => void taskAction(t))}><Square size={12} />取消{running.length > 1 && ` ${running.length} 项`}</button>
           : <button className="composer-run" disabled={!!missing} title={missing || "生成 (Ctrl+Enter)"} onClick={() => run(false)}><ArrowUp size={18} /></button>}

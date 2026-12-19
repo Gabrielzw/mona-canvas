@@ -6,16 +6,21 @@ import {
   ReactFlowProvider,
   SelectionMode,
   useViewport,
+  useReactFlow,
   type Connection,
   type Edge,
   type FinalConnectionState,
 } from "@xyflow/react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, FolderPlus, Loader2, Workflow } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Popover } from "radix-ui";
+import { catalog, NodeChoices } from "@/components/nodes/NodeChoices";
+import { createNode } from "@/lib/node-factory";
 import { CanvasDock } from "@/components/canvas/CanvasDock";
 import { TaskPanel } from "@/components/panels/TaskPanel";
 import { MediaViewer } from "@/components/panels/MediaViewer";
+import { ImageEditor } from "@/components/panels/ImageEditor";
 import { useTaskEvents } from "@/stores/tasks";
 import { CanvasTopReadout } from "@/components/canvas/CanvasTopReadout";
 import { DropOverlay } from "@/components/canvas/DropOverlay";
@@ -28,10 +33,10 @@ import { useCanvasShortcuts } from "@/hooks/useCanvasShortcuts";
 import { SingleSelection } from "@/hooks/useMediaVisibility";
 import { MEDIA_DOUBLE_CLICK_MS, TRANSITION_PANEL } from "@/lib/motion";
 import { alignmentGuides } from "@/lib/canvas-geometry";
-import { connectionFromHandles, planConnection } from "@/lib/ports";
+import { connectionFromHandles, getPortDef, planConnection, sharedInput } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { useSettingsStore } from "@/stores/settings";
-import type { MonaNode } from "@/types/canvas";
+import type { MonaNode, PortDef } from "@/types/canvas";
 
 interface CanvasPageProps {
   loadingProject: boolean;
@@ -72,6 +77,23 @@ function CanvasWorkspace() {
   const onConnect = useCanvasStore((s) => s.onConnect);
   const showToast = useCanvasStore((s) => s.showToast);
   const setViewport = useCanvasStore((s) => s.setViewport);
+  const { screenToFlowPosition } = useReactFlow();
+  const [drop,setDrop]=useState<{x:number;y:number;id:string;port:PortDef}>();
+  const cancelled = useRef(false);
+  useEffect(()=>{
+    const cancel = (e:KeyboardEvent) => { if (e.key==="Escape") cancelled.current = true; };
+    window.addEventListener("keydown",cancel,true);
+    return ()=>window.removeEventListener("keydown",cancel,true);
+  },[]);
+  const rendered = useMemo(()=>{
+    const hidden = new Set<string>();
+    for (const n of nodes) if (n.type==="group" && n.data.collapsed) {
+      n.data.members?.forEach(id=>hidden.add(id));
+    }
+    return nodes.map(n=>n.type==="group" && n.data.collapsed
+      ? {...n,width:320,height:52,style:{width:320,height:52}}
+      : hidden.has(n.id)? {...n,hidden:true,selected:false} : n);
+  },[nodes]);
 
   useCanvasShortcuts();
   useTaskEvents(projectId);
@@ -114,7 +136,7 @@ function CanvasWorkspace() {
       <ReactFlow
         key={projectId}
         className={resolvedTheme}
-        nodes={nodes}
+        nodes={rendered}
         onlyRenderVisibleElements={nodes.length >= 100}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -126,7 +148,16 @@ function CanvasWorkspace() {
         onNodeDragStart={(_event, node, moving) => onNodeDragStart(node.id, moving.map((n) => n.id))}
         onNodeDragStop={onNodeDragStop}
         onConnect={onConnect}
-        onConnectEnd={(_event, connectionState: FinalConnectionState) => {
+        onConnectStart={()=>{cancelled.current=false;setDrop(undefined);}}
+        onConnectEnd={(event, connectionState: FinalConnectionState) => {
+          const {fromHandle,fromNode,toHandle} = connectionState;
+          if (!cancelled.current && !toHandle && fromHandle && fromNode && event) {
+            const pt = "changedTouches" in event ? event.changedTouches[0] : event;
+            const port = getPortDef(fromNode.type,fromHandle.id,fromHandle.type==="source"?"output":"input");
+            if (port && pt && document.elementFromPoint(pt.clientX,pt.clientY)?.classList.contains("react-flow__pane")) {
+              setDrop({x:pt.clientX,y:pt.clientY,id:fromNode.id,port});
+            }
+          }
           if (connectionState.isValid === false) {
             const link = connectionFromHandles(connectionState.fromHandle, connectionState.toHandle);
             if (link) {
@@ -171,10 +202,34 @@ function CanvasWorkspace() {
         )}
       </ReactFlow>
 
+      {drop && <Popover.Root open onOpenChange={open=>{if(!open)setDrop(undefined);}}>
+        <Popover.Anchor style={{position:"fixed",left:drop.x,top:drop.y}}/>
+        <Popover.Portal><Popover.Content data-canvas-dialog side="right" collisionPadding={12} className="node-popover w-56"
+          onCloseAutoFocus={e=>e.preventDefault()}>
+          <div className="mb-2 px-2 text-muted-foreground">连接至新节点</div>
+          {(()=>{
+            const anchor = nodes.find(n=>n.id===drop.id);
+            const input = drop.port.direction==="input";
+            const choices = catalog.filter(({type})=>{
+              const n = createNode(type,drop);
+              const link = input ? {source:n.id,sourceHandle:"out",target:drop.id,targetHandle:drop.port.id}
+                : {source:drop.id,sourceHandle:drop.port.id,target:n.id,targetHandle:"in"};
+              return planConnection([...nodes,n],edges,link).valid;
+            });
+            return choices.length ? <NodeChoices choices={choices} onChoose={type=>{
+              const port = input && drop.port.id==="in" ? sharedInput(anchor?.type,getPortDef(type,"out","output")?.type) ?? drop.port : drop.port;
+              useCanvasStore.getState().addConnectedNode(drop.id,port,type,screenToFlowPosition({x:drop.x,y:drop.y}));
+              setDrop(undefined);
+            }}/> : <p className="p-2">没有可连接的节点</p>;
+          })()}
+        </Popover.Content></Popover.Portal>
+      </Popover.Root>}
+
       <NodeComposer deferredNode={deferredNode} />
       <CanvasTopReadout />
       <TaskPanel projectId={projectId} />
       <MediaViewer projectId={projectId} />
+      <ImageEditor projectId={projectId}/>
 
       {/* Transient floating feedback toast */}
       <AnimatePresence>
@@ -191,21 +246,6 @@ function CanvasWorkspace() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Subtle empty hint when canvas has no nodes */}
-      {nodes.length === 0 && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="flex max-w-sm flex-col items-center gap-2 rounded-3xl border border-dashed border-border-strong bg-card/70 px-6 py-5 text-center">
-            <Workflow className="size-5 text-muted-foreground" />
-            <div className="font-display text-sm font-semibold text-foreground">
-              画布为空
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              点击底部「+ 节点」添加提示词和 AI 生成节点，或从资源管理器拖入本地图片、音频与视频。
-            </p>
-          </div>
-        </div>
-      )}
 
       <CanvasDock />
       <DropOverlay visible={isDraggingFiles || isImportingFiles} importing={isImportingFiles} />

@@ -47,7 +47,9 @@ function Pane({ item, output, projectId, version }: { item: Preview; output?: Ou
 }
 
 export function MediaViewer({ projectId }: { projectId: string }) {
-  const { item,compare } = useViewer();
+  const { item,compare,pair } = useViewer();
+  const [slide,setSlide] = useState(false);
+  useEffect(()=>setSlide(false),[item]);
   const history = useTasks(useShallow(s => s.outputs.filter(o => item?.outputId && o.nodeId === item.nodeId)));
   useEffect(() => closeViewer, [projectId]);
   if (!item) return null;
@@ -58,29 +60,46 @@ export function MediaViewer({ projectId }: { projectId: string }) {
     openViewer(previewOf(next,item.kind,item.title));
   };
   const versions = compare ? compare.map(id => history.find(o => o.id === id)) : [history[index]];
+  const pictures = pair ?? versions.map(o=>o?previewOf(o,item.kind,item.title):item);
+  const comparing=!!compare||!!pair;
   return <Dialog.Root open onOpenChange={open => { if (!open) closeViewer(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-media"/>
       <Dialog.Content data-canvas-dialog className="fixed inset-0 z-50 flex flex-col gap-2 overflow-hidden bg-media p-4 text-media-foreground outline-none"
         onKeyDownCapture={e => {
-          if (!compare && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          if (!comparing && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
             e.preventDefault(); e.stopPropagation(); navigate(e.key === "ArrowLeft" ? 1 : -1);
           }
         }}>
         <div className="flex items-center gap-4">
-          <Dialog.Title className="max-w-[40%] truncate font-display text-sm font-semibold">{compare ? "版本对比" : item.title}</Dialog.Title>
-          <Dialog.Description className="text-xs opacity-60">{!compare && history.length > 1 && "← → 切换版本 · "}Esc 返回画布</Dialog.Description>
+          <Dialog.Title className="max-w-[40%] truncate font-display text-sm font-semibold">{pair?"图片对比":compare ? "版本对比" : item.title}</Dialog.Title>
+          <Dialog.Description className="text-xs opacity-60">{!comparing && history.length > 1 && "← → 切换版本 · "}Esc 返回画布</Dialog.Description>
+          {comparing && item.kind==="image" && <button className={tool} onClick={()=>setSlide(!slide)}>{slide?"并排对比":"滑杆对比"}</button>}
           <Dialog.Close title="关闭预览" className={`${tool} ml-auto`}><X size={16}/></Dialog.Close>
         </div>
-        <div className="flex min-h-0 flex-1 gap-3">
+        {slide && comparing ? <Slider pictures={pictures}/> : <div className="flex min-h-0 flex-1 gap-3">
           {!compare && history.length > 1 && <button className={`${tool} self-center`} title="上一版" onClick={() => navigate(1)}><ChevronLeft size={20}/></button>}
-          {versions.map(o => <Pane key={o?.id ?? item.assetId} item={o ? previewOf(o,item.kind,item.title) : item}
-            output={o} projectId={projectId} version={o ? history.length-history.indexOf(o) : 0} />)}
+          {pictures.map((picture,i) => <Pane key={picture.assetId} item={picture}
+            output={versions[i]} projectId={projectId} version={versions[i] ? history.length-history.indexOf(versions[i]) : 0} />)}
           {!compare && history.length > 1 && <button className={`${tool} self-center`} title="下一版" onClick={() => navigate(-1)}><ChevronRight size={20}/></button>}
-        </div>
+        </div>}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
+}
+
+function Slider({pictures}:{pictures:Preview[]}) {
+  const [pos,setPos]=useState(50);
+  return <div className="relative min-h-0 flex-1 touch-none overflow-hidden">
+    {pictures.map((picture,i)=><img key={picture.assetId} alt={picture.title} draggable={false}
+      src={toAssetUrl(picture.filePath)} className="absolute inset-0 size-full bg-media object-contain"
+      style={{clipPath:i?`inset(0 0 0 ${pos}%)`:undefined}}/>)}
+    <div style={{left:`${pos}%`}} className="absolute inset-y-0 flex items-center border-l-2 border-media-foreground">
+      <span className="-translate-x-1/2 rounded-full bg-media-foreground p-2 text-media">↔</span>
+    </div>
+    <input aria-label="对比分界线" type="range" min={0} max={100} value={pos} onChange={e=>setPos(+e.target.value)}
+      className="absolute inset-0 size-full cursor-ew-resize opacity-0"/>
+  </div>;
 }
 
 function Picture({ item }: { item: Preview }) {

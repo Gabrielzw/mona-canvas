@@ -12,6 +12,49 @@ struct Fixture {
 }
 
 #[test]
+fn group_runs_only_members_in_dependency_order_and_saves_tiles() {
+    let f = Fixture::new();
+    let source = f.paths.cache_dir.join("board.png");
+    image::RgbaImage::from_pixel(17, 11, image::Rgba([120, 40, 90, 255]))
+        .save(&source)
+        .unwrap();
+    let tiles = crate::media::edit::save(
+        &f.paths,
+        &f.db,
+        &f.project,
+        &[source.clone()],
+        crate::media::edit::Edit::Split {
+            x: vec![0.5],
+            y: vec![0.5],
+        },
+    )
+    .unwrap();
+    assert_eq!(f.db.list_project_assets(&f.project).unwrap().len(), 4);
+    assert!(tiles
+        .iter()
+        .all(|m| std::path::Path::new(m.thumb_path.as_ref().unwrap()).exists()));
+    assert_eq!(image::image_dimensions(source).unwrap(), (17, 11));
+    let mut raw: Value = serde_json::from_str(&f.graph()).unwrap();
+    let members = ["image".into(), "llm".into()];
+    let settings = Settings::default();
+    let plans = graph::plan_scope(&raw.to_string(), &members, false, &settings, &[]).unwrap();
+    assert_eq!(
+        plans.iter().map(|p| p.node.as_str()).collect::<Vec<_>>(),
+        ["llm", "image"]
+    );
+    assert_eq!(plans[1].job.dependencies, [plans[0].id.clone()]);
+    raw["nodes"][1]["data"]["count"] = json!(4);
+    assert!(graph::plan_scope(
+        &raw.to_string(),
+        &["video".into(), "image".into(), "llm".into()],
+        false,
+        &settings,
+        &[]
+    )
+    .is_err());
+}
+
+#[test]
 fn local_frame_jobs_preserve_real_first_middle_last_and_feed_video() {
     use crate::media::{ffmpeg, import_project_media};
     let f = Fixture::new();

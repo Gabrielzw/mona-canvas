@@ -1,12 +1,12 @@
 use crate::{
-    config::AppResult,
+    config::{AppError, AppResult},
     engine::{
         store::{Output, Task},
         Queue,
     },
     providers::{
         settings::{PublicSettings, Settings},
-        Probe, Provider,
+        ChatProvider, Kind, Probe, Provider, Reply, Request,
     },
     AppState,
 };
@@ -72,6 +72,63 @@ pub fn run_node(
 ) -> AppResult<usize> {
     let _gate = super::updater::submission_guard()?;
     queue.run(&project_id, &node_id, downstream)
+}
+
+#[tauri::command]
+pub fn run_group(
+    queue: State<'_, Arc<Queue>>,
+    project_id: String,
+    members: Vec<String>,
+) -> AppResult<usize> {
+    let _gate = super::updater::submission_guard()?;
+    queue.run_group(&project_id, &members)
+}
+
+#[tauri::command]
+pub async fn assist_prompt(
+    state: State<'_, AppState>,
+    project_id: String,
+    prompt: String,
+    asset_id: Option<String>,
+) -> AppResult<String> {
+    if prompt.trim().is_empty() || prompt.len() > 131072 {
+        return Err(AppError::InvalidConfig("请输入 128 KB 以内的内容".into()));
+    }
+    let saved = state.db.provider()?;
+    let model = saved.settings.llm.trim().to_owned();
+    if model.is_empty() {
+        return Err(AppError::Ai("请在设置中填写默认聊天模型".into()));
+    }
+    let key = saved.key(true, saved.settings.url(true), None)?;
+    let provider = Provider::new(saved.settings, key)?;
+    let reference = if let Some(id) = asset_id {
+        let (path, _, _) =
+            super::library::source(&state.data_paths, &state.db, Some(&project_id), &id)?;
+        image::image_dimensions(&path)
+            .map_err(|_| AppError::Ai("请选择可读取的参考图片".into()))?;
+        Some(
+            provider
+                .prepare_media(&path, Kind::Llm, crate::media::MediaKind::Image)
+                .await?,
+        )
+    } else {
+        None
+    };
+    let request = Request {
+        model,
+        prompt,
+        reference,
+        temperature: 0.7,
+        size: String::new(),
+        duration: 0,
+        references: vec![],
+        first: None,
+        last: None,
+    };
+    match provider.chat(&request).await? {
+        Reply::Text(text) if !text.trim().is_empty() => Ok(text.trim().to_owned()),
+        _ => Err(AppError::Ai("聊天模型未返回建议，请重试".into())),
+    }
 }
 
 #[tauri::command]

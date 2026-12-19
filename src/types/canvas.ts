@@ -64,6 +64,9 @@ export interface NoteNodeData extends Record<string, unknown> {
 
 export interface GroupNodeData extends Record<string, unknown> {
   title: string;
+  members?: string[];
+  collapsed?: boolean;
+  color?: string;
 }
 
 export type MonaNodeData =
@@ -110,7 +113,10 @@ export interface CanvasDocument {
   nodes: MonaNode[];
   edges: MonaEdge[];
   storyboard?: Storyboard;
+  bookmarks?: Bookmark[];
 }
+
+export interface Bookmark extends Viewport { name: string }
 
 export type CanvasViewport = Viewport;
 

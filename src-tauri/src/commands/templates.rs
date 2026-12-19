@@ -109,11 +109,18 @@ impl Workflow {
             }
             let allowed: &[&str] = match node.kind.as_str() {
                 "text" | "note" => &["text"],
-                "llm" | "video" | "image" => {
-                    &["model", "prompt", "temperature", "duration", "size"]
-                }
+                "llm" | "video" => &["model", "prompt", "temperature", "duration", "size"],
+                "image" => &[
+                    "model",
+                    "prompt",
+                    "temperature",
+                    "duration",
+                    "size",
+                    "count",
+                ],
                 "frame" => &["mode", "seconds"],
-                "group" | "imageInput" | "videoInput" | "audioInput" => &[],
+                "group" => &["color"],
+                "imageInput" | "videoInput" | "audioInput" => &[],
                 _ => return Err(invalid("模板含未知节点")),
             };
             node.data

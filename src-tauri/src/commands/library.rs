@@ -69,6 +69,26 @@ fn list(db: &Database, project: Option<&str>) -> AppResult<Vec<Item>> {
 }
 
 #[tauri::command]
+pub async fn edit_images(
+    state: State<'_, AppState>,
+    project_id: String,
+    ids: Vec<String>,
+    edit: media::edit::Edit,
+) -> AppResult<Vec<ImportedMedia>> {
+    with_media(&state, move |paths, db| {
+        if ids.is_empty() || ids.len() > 12 {
+            return Err(AppError::InvalidConfig("请选择 1–12 张图片".into()));
+        }
+        let sources = ids
+            .iter()
+            .map(|id| source(paths, db, Some(&project_id), id).map(|s| s.0))
+            .collect::<AppResult<Vec<_>>>()?;
+        media::edit::save(paths, db, &project_id, &sources, edit)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_library(
     state: State<'_, AppState>,
     project_id: Option<String>,

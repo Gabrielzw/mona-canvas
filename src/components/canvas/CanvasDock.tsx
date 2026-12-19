@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { catalog, NodeChoices } from "@/components/nodes/NodeChoices";
 import { TemplateDialog } from "@/components/panels/Templates";
+import { CanvasTools } from "./CanvasTools";
 import { bounds } from "@/lib/canvas-geometry";
 import { importMediaIntoNewNodes } from "@/lib/import-media";
 import { pickMediaFiles } from "@/lib/ipc";
@@ -37,6 +38,7 @@ export function CanvasDock() {
   const redo = useCanvasStore((s) => s.redo);
   const canUndo = useCanvasStore((s) => s.past.length > 0);
   const canRedo = useCanvasStore((s) => s.future.length > 0);
+  const empty = useCanvasStore(s=>!s.nodes.length);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -99,6 +101,11 @@ export function CanvasDock() {
       ref={popoverRef}
       className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex flex-col items-center gap-2.5"
     >
+      {empty && projectId && <div className="pointer-events-auto absolute bottom-[calc(50vh-80px)] flex items-center gap-2 rounded-3xl border bg-card p-3">
+        <button className="node-primary" onClick={()=>void handleImportFiles()}><Upload size={14}/>导入素材</button>
+        <button className="version-action" onClick={()=>handleAddNode("text")}>从故事开始</button>
+        <TemplateDialog projectId={projectId} empty/>
+      </div>}
       <AnimatePresence>
         {menuOpen && (
           <motion.div
@@ -150,6 +157,7 @@ export function CanvasDock() {
           <span>节点</span>
         </button>
         {projectId && <TemplateDialog projectId={projectId} />}
+        <CanvasTools/>
 
         <DockIconButton
           onClick={undo}
