@@ -3,6 +3,12 @@ name: Windows release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag to publish after a failed build (e.g. v0.1.1)
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -12,9 +18,15 @@ jobs:
     if: github.repository == 'Gabrielzw/mona-canvas'
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - name: Validate release tag
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected vMAJOR.MINOR.PATCH.' }
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
@@ -36,20 +48,26 @@ jobs:
           Expand-Archive $zip -DestinationPath $dest
           $ffmpeg = (Resolve-Path "$dest/*/bin/ffmpeg.exe").Path
           "MONA_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
-          (Split-Path $ffmpeg) >> $env:GITHUB_PATH
+          # Cargo tests run without the Tauri CLI and resolve the sidecar beside the debug app.
+          New-Item -ItemType Directory -Force src-tauri/target/debug | Out-Null
+          Copy-Item -LiteralPath $ffmpeg -Destination src-tauri/target/debug/ffmpeg.exe
       - name: Test frontend
         run: pnpm test
       - name: Test desktop
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        run: |
+          # Workspace validation compares canonical paths; avoid the runner's 8.3 profile alias.
+          $env:TMP = $env:RUNNER_TEMP
+          $env:TEMP = $env:RUNNER_TEMP
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build and verify signed installer
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: ./scripts/build-release.ps1 -Tag $env:GITHUB_REF_NAME
+        run: ./scripts/build-release.ps1 -Tag $env:RELEASE_TAG
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:RELEASE_TAG
           $dir = 'src-tauri/target/github-release'
           $exe = "$dir/Mona-Canvas_$($tag.Substring(1))_x64-setup.exe"
           gh release create $tag $exe "$exe.sig" "$dir/latest.json" --verify-tag --latest --title "Mona Canvas $tag" --notes-file RELEASE_NOTES.md
