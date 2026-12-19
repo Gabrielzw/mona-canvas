@@ -43,7 +43,7 @@ export function TaskPanel({ projectId }: { projectId: string }) {
   const [now, setNow] = useState(Date.now);
   const tasks = useTasks((s) => s.tasks);
   const pending = tasks.filter((t) => !t.finishedAt).length;
-  const source = useCanvasStore((s) => s.nodes.find((n) => n.selected && (n.type === "text" || n.type === "imageInput" || n.type === "videoInput"))?.id);
+  const source = useCanvasStore((s) => s.nodes.find((n) => n.selected && (n.type === "text" || n.type?.endsWith("Input")))?.id);
   useEffect(() => {
     if (!open || !pending) return;
     setNow(Date.now());

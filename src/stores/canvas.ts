@@ -14,7 +14,7 @@ import {
   parseViewportJson,
   serializeCanvasJson,
 } from "@/lib/canvas-schema";
-import { groupMembers } from "@/lib/canvas-geometry";
+import { bounds, groupMembers } from "@/lib/canvas-geometry";
 import { aspectRatio, createNode, mediaWidth, numberTitle } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport } from "@/lib/ipc";
 import { arePortsCompatible, NODE_PORTS, validateConnection } from "@/lib/ports";
@@ -433,10 +433,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const { nodes, edges, past } = get();
     const before = nodes.find(n => n.id === id);
     if (!before || !before.type || !replacement.type ||
-        !["image", "video", "imageInput", "videoInput"].includes(before.type) ||
+        !["image", "video", "imageInput", "videoInput", "audioInput"].includes(before.type) ||
         before.type.replace("Input", "") !== replacement.type.replace("Input", "")) return;
     if (replacement.type.endsWith("Input") && edges.some(e => e.target === id)) {
-      get().showToast("请先断开上游连线，或在下方添加参考图");
+      get().showToast("请先断开上游连线，或在下方添加参考素材");
       return;
     }
     const next = { ...replacement, id, position: before.position, style: before.style,
@@ -462,7 +462,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const offsetX = anchorPort.direction === "output" ? Number(anchor.style?.width) + 128 : -Number(newNode.style?.width) - 128;
     const x = anchor.position.x + (offsetX || (anchorPort.direction === "output" ? 420 : -420));
     let y = anchor.position.y;
-    while (nodes.some(n => Math.abs(n.position.x - x) < 100 && Math.abs(n.position.y - y) < 230)) y += 266;
+    const box = bounds(newNode);
+    for (const other of nodes.filter(n => n.type !== "group").map(bounds).sort((a,b) => a.y - b.y)) {
+      if (x < other.x + other.width + 32 && x + box.width + 32 > other.x &&
+          y < other.y + other.height + 64 && y + box.height + 64 > other.y) {
+        y = other.y + Math.max(202, other.height) + 64;
+      }
+    }
     newNode.position = { x, y };
 
     const source = anchorPort.direction === "output" ? anchorNodeId : newNode.id;

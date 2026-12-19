@@ -7,7 +7,7 @@ import { formatBytes, formatDuration } from "@/lib/ports";
 import { queuePoster } from "@/lib/video-thumb";
 import { requestVideoPlayback, stopVideoPlayback, useVideoPlayback } from "@/lib/video-playback";
 import { useCanvasStore } from "@/stores/canvas";
-import type { VideoInputNodeData } from "@/types/canvas";
+import type { MediaKind, VideoInputNodeData } from "@/types/canvas";
 
 type Kind = "image" | "video";
 interface MediaProps {
@@ -19,9 +19,9 @@ interface MediaProps {
   ratio?: number;
 }
 
-function UploadButton({ id, kind, replace = false }: { id: string; kind: Kind; replace?: boolean }) {
+export function UploadButton({ id, kind, replace = false }: { id: string; kind: MediaKind; replace?: boolean }) {
   const [busy, setBusy] = useState(false);
-  const label = `${replace ? "替换" : "上传"}${kind === "image" ? "图片" : "视频"}`;
+  const label = `${replace ? "替换" : "上传"}${{ image: "图片", video: "视频", audio: "音频" }[kind]}`;
   const pick = async () => {
     const { projectId, showToast } = useCanvasStore.getState();
     if (!projectId || busy) return;

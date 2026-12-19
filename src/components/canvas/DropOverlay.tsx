@@ -21,7 +21,7 @@ export function DropOverlay({ visible, importing = false }: { visible: boolean; 
               {importing ? "正在导入素材..." : "释放文件以导入到画布"}
             </div>
             <div className="font-mono text-[11px] text-muted-foreground">
-              {importing ? "正在复制文件并生成缩略图" : "支持图片（PNG/JPG/WEBP/GIF）与视频（MP4/MOV/WEBM）"}
+              {importing ? "正在导入本地素材" : "支持图片、音频（MP3/WAV/M4A/AAC）与视频（MP4/MOV/WEBM 等）"}
             </div>
           </div>
         </motion.div>

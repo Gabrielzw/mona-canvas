@@ -4,7 +4,7 @@ import type { ImportedMedia } from "@/types/canvas";
 export interface Asset {
   id: string;
   name: string;
-  kind: "image" | "video" | "text";
+  kind: ImportedMedia["kind"] | "text";
   filePath: string | null;
   thumbPath: string | null;
   content: string | null;

@@ -4,7 +4,7 @@ import { Popover } from "radix-ui";
 import { useRef, useState, type ReactNode } from "react";
 import { catalog, nodeIcons, NodeChoices } from "./NodeChoices";
 import { nodeLabels } from "@/lib/node-factory";
-import { arePortsCompatible, getPortDef, handleOffset, NODE_PORTS } from "@/lib/ports";
+import { arePortsCompatible, getPortDef, handleOffset, isReference, NODE_PORTS, sharedInput } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import type { MonaNodeType, PortDef } from "@/types/canvas";
 
@@ -56,14 +56,13 @@ function Ports({ id, type }: Pick<ShellProps, "id" | "type">) {
   return <>
     {ports.map(port => {
       const input = port.direction === "input";
-      const activePort = port.id === "in" && from?.port?.type === "image"
-        ? inputs.find(p => p.id === "reference") ?? port : port;
+      const activePort = port.id === "in" ? sharedInput(type, from?.port?.type) ?? port : port;
       const compatible = from?.port && from.id !== id && from.port.direction !== port.direction && arePortsCompatible(from.port.type, activePort.type);
       const offset = handleOffset(port.id);
       return <Handle key={port.id} id={port.id} type={input ? "target" : "source"}
         position={input ? Position.Left : Position.Right} style={{ top: `calc(50% + ${offset}px)` }}
         className="nodrag" data-extra={offset !== 0} data-active={!!compatible || !!menu && input === inputMenu && !offset}
-        data-reference={port.id === "reference"}
+        data-reference={isReference(port.id)}
         title={`拖动连线或点击添加节点 · ${port.label}`}
         onMouseDown={e => { down.current = [e.clientX, e.clientY]; setMenu(undefined); }}
         onClick={e => {
@@ -80,7 +79,7 @@ function Ports({ id, type }: Pick<ShellProps, "id" | "type">) {
         <Popover.Content side={inputMenu ? "left" : "right"} align="start" sideOffset={78} collisionPadding={14}
           className="node-popover nodrag nowheel w-[280px]" onClick={e => e.stopPropagation()} onCloseAutoFocus={e => e.preventDefault()}>
           <div className="mb-2 px-2 text-muted-foreground">添加节点</div>
-          {inputMenu && inputs.length > 1 && <div className="node-segments mb-2">
+          {inputMenu && inputs.length > 1 && <div className={`node-segments mb-2 ${inputs.length > 3 ? "flex-wrap *:basis-1/3" : ""}`}>
             {inputs.map(p => <button key={p.id} aria-pressed={p.id === menu.id} onClick={() => setMenu(p)}>{p.label}</button>)}
           </div>}
           <NodeChoices choices={choices} onChoose={kind => {

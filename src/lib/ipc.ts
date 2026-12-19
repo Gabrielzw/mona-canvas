@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { ImportedMedia, ProjectDetail, ProjectSummary } from "@/types/canvas";
+import type { ImportedMedia, MediaKind, ProjectDetail, ProjectSummary } from "@/types/canvas";
 import type { AppSettings, SystemInfo } from "@/types/system";
 
 export function isDesktopRuntime(): boolean {
@@ -104,7 +104,7 @@ export async function openProjectFolder(id: string): Promise<void> {
 export async function importProjectMedia(
   projectId: string,
   sourcePath: string,
-  expectedKind?: "image" | "video",
+  expectedKind?: MediaKind,
 ): Promise<ImportedMedia> {
   assertDesktop();
   return invoke<ImportedMedia>("import_project_media", { projectId, sourcePath, expectedKind });
@@ -122,21 +122,18 @@ export async function saveAssetThumbnail(
 }
 
 export async function pickMediaFiles(
-  kind: "image" | "video" | "all",
+  kind: MediaKind | "all",
   multiple = false,
 ): Promise<string[]> {
   if (!isDesktopRuntime()) return [];
-  const filters =
-    kind === "image"
-      ? [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }]
-      : kind === "video"
-        ? [{ name: "视频", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }]
-        : [
-            {
-              name: "图片与视频",
-              extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "mov", "webm", "mkv", "avi", "m4v"],
-            },
-          ];
+  const media = {
+    image: { name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] },
+    video: { name: "视频", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] },
+    audio: { name: "音频", extensions: ["mp3", "wav", "m4a", "aac"] },
+  };
+  const filters = [kind === "all"
+    ? { name: "图片、音频与视频", extensions: Object.values(media).flatMap(f => f.extensions) }
+    : media[kind]];
 
   const selected = await openDialog({
     multiple,

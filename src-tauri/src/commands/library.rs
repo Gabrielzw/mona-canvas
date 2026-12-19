@@ -46,7 +46,7 @@ fn list(db: &Database, project: Option<&str>) -> AppResult<Vec<Item>> {
     let conn = db.conn.lock().unwrap();
     let mut stmt = conn.prepare(
         "SELECT id,name,type,tags_json,NULL,meta_json,thumb_path,file_path,created_at
-         FROM assets WHERE project_id IS ?1 AND type IN ('image','video')
+         FROM assets WHERE project_id IS ?1 AND type IN ('image','video','audio')
          UNION ALL SELECT id,name,'text',tags_json,content,'{}',NULL,NULL,created_at FROM snippets WHERE ?1 IS NULL
          ORDER BY created_at DESC")?;
     let rows = stmt

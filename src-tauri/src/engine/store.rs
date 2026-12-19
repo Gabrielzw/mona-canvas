@@ -1,4 +1,4 @@
-use super::graph::{Job, Picture, Plan};
+use super::graph::{Job, MediaSource, Plan};
 use crate::{
     config::{AppError, AppResult},
     db::Database,
@@ -272,10 +272,10 @@ impl Database {
         )?)
     }
 
-    pub fn media_path(&self, project: &str, pic: &Picture, kind: &str) -> AppResult<PathBuf> {
+    pub fn media_path(&self, project: &str, pic: &MediaSource, kind: &str) -> AppResult<PathBuf> {
         let (table, id) = match pic {
-            Picture::Asset(id) => ("assets", id),
-            Picture::Output(id) => ("node_outputs", id),
+            MediaSource::Asset(id) => ("assets", id),
+            MediaSource::Output(id) => ("node_outputs", id),
         };
         let path: Option<String> = self
             .conn

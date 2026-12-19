@@ -1,6 +1,7 @@
 //! JIK and OpenAI-compatible protocols. No raw HTTP error bodies or signed URLs in logs.
 pub mod settings;
 use crate::config::{AppError, AppResult};
+use crate::media::MediaKind;
 use base64::prelude::*;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,7 @@ pub struct Request {
     pub size: String,
     pub duration: u32,
     pub reference: Option<String>,
+    pub references: Vec<(MediaKind, String)>,
     pub first: Option<String>,
     pub last: Option<String>,
 }
@@ -175,15 +177,40 @@ impl Provider {
         Ok(Probe { models, balance })
     }
 
-    pub async fn prepare_image(&self, path: &Path, kind: Kind) -> AppResult<String> {
-        if tokio::fs::metadata(path).await?.len() > 32 * 1024 * 1024 {
-            return Err(AppError::Ai("输入图片不能超过 32 MB".into()));
+    pub async fn prepare_media(
+        &self,
+        path: &Path,
+        kind: Kind,
+        media: MediaKind,
+    ) -> AppResult<String> {
+        let upload = kind != Kind::Llm && self.settings.jik;
+        let limit = if upload { 60 } else { 32 };
+        if tokio::fs::metadata(path).await?.len() > limit * 1024 * 1024 {
+            return Err(AppError::Ai(format!("单个参考素材不能超过 {limit} MB")));
         }
         let bytes = tokio::fs::read(path).await?;
-        let mime = image::guess_format(&bytes)
-            .map_err(|_| AppError::Ai("输入图片格式无效".into()))?
-            .to_mime_type();
-        if kind == Kind::Llm || !self.settings.jik {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mime = match (media, ext.as_str()) {
+            (MediaKind::Image, _) => image::guess_format(&bytes)
+                .map_err(|_| AppError::Ai("输入图片格式无效".into()))?
+                .to_mime_type(),
+            (MediaKind::Audio, "mp3") => "audio/mpeg",
+            (MediaKind::Audio, "m4a") => "audio/mp4",
+            (MediaKind::Audio, "aac") => "audio/aac",
+            (MediaKind::Audio, "wav") => "audio/wav",
+            (MediaKind::Video, "mp4" | "m4v") => "video/mp4",
+            (MediaKind::Video, "mov") => "video/quicktime",
+            (MediaKind::Video, "webm") if !upload => "video/webm",
+            (MediaKind::Video, "mkv") if !upload => "video/x-matroska",
+            (MediaKind::Video, "avi") if !upload => "video/x-msvideo",
+            (MediaKind::Video, _) => return Err(AppError::Ai("请使用 MP4 或 MOV 参考视频".into())),
+            _ => return Err(AppError::Ai("参考音频格式无效".into())),
+        };
+        if !upload {
             return Ok(format!(
                 "data:{mime};base64,{}",
                 BASE64_STANDARD.encode(bytes)
@@ -198,7 +225,7 @@ impl Provider {
             .await?;
         field(&v, "/url")
             .map(str::to_owned)
-            .ok_or_else(|| AppError::Ai("上传参考图失败".into()))
+            .ok_or_else(|| AppError::Ai("上传参考素材失败".into()))
     }
 
     fn parse(&self, kind: Kind, v: &Value, submitting: bool) -> AppResult<Reply> {
@@ -365,6 +392,25 @@ impl VideoProvider for Provider {
         ] {
             if let Some(url) = url {
                 body[name] = json!(url);
+            }
+        }
+        if let [(MediaKind::Image, url)] = r.references.as_slice() {
+            body["image_url"] = json!(url);
+        } else {
+            for (media, field) in [
+                (MediaKind::Image, "extra_images"),
+                (MediaKind::Audio, "extra_audios"),
+                (MediaKind::Video, "extra_videos"),
+            ] {
+                let urls: Vec<_> = r
+                    .references
+                    .iter()
+                    .filter(|(m, _)| *m == media)
+                    .map(|(_, url)| url)
+                    .collect();
+                if !urls.is_empty() {
+                    body[field] = json!(urls);
+                }
             }
         }
         self.parse(

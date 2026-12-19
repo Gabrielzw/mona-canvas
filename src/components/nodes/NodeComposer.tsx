@@ -4,7 +4,7 @@ import { Popover } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { bounds } from "@/lib/canvas-geometry";
-import { NODE_PORTS } from "@/lib/ports";
+import { isReference, NODE_PORTS } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { chooseOutput, runNode, taskAction, useTasks } from "@/stores/tasks";
 import type { AiKind, MonaNode } from "@/types/canvas";
@@ -33,14 +33,15 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const [full, setFull] = useState(false);
   const [mode, setMode] = useState("文生视频");
   const connected = incoming.some(e => e.targetHandle === "first" || e.targetHandle === "last") ? "首尾帧"
-    : incoming.some(e => e.targetHandle === "reference") ? "图生视频" : undefined;
+    : incoming.some(e => isReference(e.targetHandle)) ? "多参考" : undefined;
   const current = connected || mode;
   const frames = type === "video" && current === "首尾帧";
-  const slots = NODE_PORTS[type].filter(p => p.direction === "input" && p.type === "image" &&
-    (type !== "video" || (frames ? p.id !== "reference" : current === "图生视频" && p.id === "reference")));
+  const multi = type === "video" && current === "多参考";
+  const slots = NODE_PORTS[type].filter(p => frames ? p.id === "first" || p.id === "last"
+    : (type !== "video" || multi) && isReference(p.id));
   const missing = !data.prompt.trim() && !incoming.some(e => !e.targetHandle || e.targetHandle === "in") ? "请先填写提示词或连接文本"
     : frames && !incoming.some(e => e.targetHandle === "first") ? "请添加首帧"
-    : type === "video" && current === "图生视频" && !connected ? "请添加参考图" : "";
+    : multi && !connected ? "请添加参考图片、音频或视频" : "";
   const panel = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState({ w: 0, h: 0, height: 0 });
   const { x, y, zoom } = useViewport();
@@ -117,10 +118,10 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         <button title="恢复默认字号" disabled={font === 100} onClick={() => setFont(100)}><RotateCcw size={14} /></button>
         <button title={full ? "退出全屏" : "全屏编辑"} onClick={() => setFull(!full)}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
       </div>
-      <References id={id} slots={slots} incoming={incoming} />
+      <References id={id} slots={slots} incoming={incoming} multi={multi} />
       <textarea id={`prompt-${id}`} aria-label="提示词" className="min-h-20 flex-1 resize-none bg-transparent leading-relaxed outline-none placeholder:text-muted-foreground"
         style={{ fontSize: 13 * font / 100 }} value={data.prompt}
-        placeholder={{ image: "描述你想生成的画面，按 / 调用技能...", video: "描述您的修改或生成需求...", llm: "描述你想生成的文本，或用 {{input}} 引用上游内容..." }[type]}
+        placeholder={{ image: "描述你想生成的画面，按 / 调用技能...", video: multi ? "例如：让 @Image1 中的人物模仿 @Video1 的动作，跟随 @Audio1 的节奏" : "描述您的修改或生成需求...", llm: "描述你想生成的文本，或用 {{input}} 引用上游内容..." }[type]}
         onKeyDown={e => {
           if (type !== "image" || e.key !== "/" || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
           const before = data.prompt.slice(0, e.currentTarget.selectionStart);
@@ -133,8 +134,8 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       {task?.error && <p className="max-h-16 overflow-auto text-xs break-all text-destructive select-text">{task.error}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {type === "video" && <Picker title="生成模式" label={current}>
-          {["图生视频", "文生视频", "首尾帧"].map(m => <Popover.Close key={m} className="node-choice" disabled={!!connected && connected !== m} onClick={() => setMode(m)}>{m}</Popover.Close>)}
-          {connected && <p className="px-2 text-xs text-muted-foreground">断开图片连线后可切换模式</p>}
+          {["多参考", "文生视频", "首尾帧"].map(m => <Popover.Close key={m} className="node-choice" disabled={!!connected && connected !== m} onClick={() => setMode(m)}>{m}</Popover.Close>)}
+          {connected && <p className="px-2 text-xs text-muted-foreground">断开参考素材或首尾帧连线后可切换模式</p>}
         </Picker>}
         <Parameters {...generator} frames={frames} />
         {type === "image" && <ImageSkills id={id} />}

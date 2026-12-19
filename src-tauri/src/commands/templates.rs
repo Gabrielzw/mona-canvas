@@ -113,7 +113,7 @@ impl Workflow {
                     &["model", "prompt", "temperature", "duration", "size"]
                 }
                 "frame" => &["mode", "seconds"],
-                "group" | "imageInput" | "videoInput" => &[],
+                "group" | "imageInput" | "videoInput" | "audioInput" => &[],
                 _ => return Err(invalid("模板含未知节点")),
             };
             node.data
@@ -131,7 +131,6 @@ impl Workflow {
             if edge.source >= self.nodes.len()
                 || edge.target >= self.nodes.len()
                 || edge.source == edge.target
-                || !matches!(edge.port.as_str(), "reference" | "in" | "first" | "last")
             {
                 return Err(invalid("模板连线无效"));
             }
@@ -139,17 +138,18 @@ impl Workflow {
             let to = self.nodes[edge.target].kind.as_str();
             let port = edge.port.as_str();
             let ports = &mut incoming[edge.target];
-            let valid = match from {
-                "text" | "llm" => port == "in" && matches!(to, "text" | "llm" | "image" | "video"),
-                "imageInput" | "image" | "frame" => {
-                    let reference = port == "reference" && matches!(to, "llm" | "image" | "video");
-                    let frame = matches!(port, "first" | "last") && to == "video";
-                    (reference || frame)
-                        && ports.iter().all(|&(_, p)| {
-                            p == "in" || (p != port && (p == "reference") == reference)
-                        })
+            let valid = match (to, port, from) {
+                ("text" | "llm" | "image" | "video", "in", "text" | "llm") => true,
+                ("frame", "in", "videoInput" | "video") => ports.is_empty(),
+                ("llm" | "image", "reference", "imageInput" | "image" | "frame") => {
+                    ports.iter().all(|&(_, p)| p != port)
                 }
-                "videoInput" | "video" => port == "in" && to == "frame" && ports.is_empty(),
+                ("video", "first" | "last", "imageInput" | "image" | "frame") => ports
+                    .iter()
+                    .all(|&(_, p)| p != port && matches!(p, "in" | "first" | "last")),
+                ("video", _, _) if media::MediaKind::reference(port, from).is_some() => {
+                    ports.iter().all(|&(_, p)| !matches!(p, "first" | "last"))
+                }
                 _ => false,
             };
             if !valid || !ports.insert((edge.source, port)) {
@@ -191,7 +191,7 @@ impl Workflow {
             missing: self
                 .nodes
                 .iter()
-                .filter(|n| matches!(n.kind.as_str(), "imageInput" | "videoInput"))
+                .filter(|n| matches!(n.kind.as_str(), "imageInput" | "videoInput" | "audioInput"))
                 .count()
                 - self.images.len(),
         }
@@ -460,8 +460,13 @@ mod tests {
             "nodes":[
                 {"type":"imageInput","x":0,"y":0,"data":{"title":"图","filePath":item.file_path,"assetId":item.asset_id}},
                 {"type":"video","x":300,"y":0,"data":{"apiKey":"hidden","prompt":"向前\nAPI_KEY=forbidden\nD:\\private\\a.jpg"}},
-                {"type":"imageInput","x":0,"y":500,"data":{"title":"图二"}}
-            ],"edges":[{"source":0,"target":1,"port":"first"}]
+                {"type":"imageInput","x":0,"y":500,"data":{"title":"图二"}},
+                {"type":"audioInput","x":0,"y":700,"data":{"title":"节奏","assetId":"private"}},
+                {"type":"videoInput","x":0,"y":900,"data":{"title":"动作","filePath":"private"}}
+            ],"edges":[{"source":0,"target":1,"port":"reference"},
+                {"source":2,"target":1,"port":"reference"},
+                {"source":3,"target":1,"port":"referenceAudio"},
+                {"source":4,"target":1,"port":"referenceVideo"}]
         })).unwrap();
         graph
             .pack(
@@ -473,7 +478,7 @@ mod tests {
             .unwrap();
         let dest = root.join("scene.monacanvas.json");
         let summary = archive(&paths, &db, &graph, Some(&dest)).unwrap();
-        assert_eq!((summary.images, summary.missing), (1, 1));
+        assert_eq!((summary.images, summary.missing), (1, 3));
         let raw = fs::read_to_string(&dest).unwrap();
         for forbidden in [
             "dummy",
@@ -493,6 +498,8 @@ mod tests {
         let files = unpack(&paths, &db, &b, &mut restored).unwrap();
         assert_eq!(files[&0].width, Some(8));
         assert_ne!(files[&0].asset_id, item.asset_id);
+        restored.edges[0].port = "first".into();
+        assert!(restored.sanitize(&db).is_err());
         restored.edges[0].port = "in".into();
         assert!(restored.sanitize(&db).is_err());
         drop(db);

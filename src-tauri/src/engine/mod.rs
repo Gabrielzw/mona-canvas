@@ -6,9 +6,10 @@ mod tests;
 use crate::{
     config::{AppError, AppResult, DataPaths},
     db::Database,
+    media::MediaKind,
     providers::{ChatProvider, ImageProvider, Kind, Provider, Reply, Request, VideoProvider},
 };
-use graph::{Job, Picture};
+use graph::{Job, MediaSource};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -185,34 +186,38 @@ impl Queue {
         Ok(())
     }
 
+    fn media_path(
+        &self,
+        t: &Task,
+        source: &MediaSource,
+        media: MediaKind,
+    ) -> AppResult<std::path::PathBuf> {
+        let path = self
+            .db
+            .media_path(&t.project_id, source, media.name())?
+            .canonicalize()?;
+        if !path.starts_with(self.paths.project_root(&t.project_id)?.canonicalize()?) {
+            return Err(AppError::Ai("素材不在当前项目内".into()));
+        }
+        Ok(path)
+    }
+
     async fn picture(
         &self,
         p: &Provider,
         t: &Task,
         kind: Kind,
-        pic: &Option<Picture>,
+        pic: &Option<MediaSource>,
     ) -> AppResult<Option<String>> {
         let Some(pic) = pic else { return Ok(None) };
-        let path = self
-            .db
-            .media_path(&t.project_id, pic, "image")?
-            .canonicalize()?;
-        if !path.starts_with(self.paths.project_root(&t.project_id)?.canonicalize()?) {
-            return Err(AppError::Ai("图片不在当前项目内".into()));
-        }
-        Ok(Some(p.prepare_image(&path, kind).await?))
+        let path = self.media_path(t, pic, MediaKind::Image)?;
+        Ok(Some(p.prepare_media(&path, kind, MediaKind::Image).await?))
     }
 
     async fn execute(&self, t: &Task, job: &Job, token: CancellationToken) -> AppResult<()> {
         if let Some((video, mode)) = &job.frame {
             let dirs = self.paths.ensure_project_dirs(&t.project_id)?;
-            let src = self
-                .db
-                .media_path(&t.project_id, video, "video")?
-                .canonicalize()?;
-            if !src.starts_with(dirs.root.canonicalize()?) {
-                return Err(AppError::Ai("视频不在当前项目内".into()));
-            }
+            let src = self.media_path(t, video, MediaKind::Video)?;
             self.db.advance(&t.id, "submitting", 5, None)?;
             self.emit(&t.id);
             let mode = *mode;
@@ -265,6 +270,11 @@ impl Queue {
             Reply::Submitted(id.clone())
         } else {
             advance("submitting", 2, None)?;
+            let mut references = Vec::with_capacity(job.references.len());
+            for (media, source) in &job.references {
+                let path = self.media_path(t, source, *media)?;
+                references.push((*media, p.prepare_media(&path, job.kind, *media).await?));
+            }
             let input = Request {
                 model: job.model.clone(),
                 prompt: prompt.clone(),
@@ -272,6 +282,7 @@ impl Queue {
                 size: job.size.clone(),
                 duration: job.duration,
                 reference: self.picture(p, t, job.kind, &job.reference).await?,
+                references,
                 first: self.picture(p, t, job.kind, &job.first).await?,
                 last: self.picture(p, t, job.kind, &job.last).await?,
             };

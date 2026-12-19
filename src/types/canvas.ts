@@ -3,7 +3,8 @@ import type { Edge, Node, Viewport } from "@xyflow/react";
 export type PortType = "text" | "image" | "video" | "audio" | "any";
 
 export type AiKind = "llm" | "image" | "video";
-export type MonaNodeType = AiKind | "frame" | "text" | "imageInput" | "videoInput" | "note" | "group";
+export type MediaKind = "image" | "video" | "audio";
+export type MonaNodeType = AiKind | "frame" | "text" | `${MediaKind}Input` | "note" | "group";
 
 export interface FrameData extends Record<string, unknown> {
   title: string;
@@ -79,6 +80,7 @@ export type MonaNode =
   | Node<TextNodeData, "text">
   | Node<ImageInputNodeData, "imageInput">
   | Node<VideoInputNodeData, "videoInput">
+  | Node<VideoInputNodeData, "audioInput">
   | Node<NoteNodeData, "note">
   | Node<GroupNodeData, "group">;
 
@@ -120,7 +122,7 @@ export interface ProjectDetail {
 
 export interface ImportedMedia {
   assetId: string;
-  kind: "image" | "video";
+  kind: MediaKind;
   name: string;
   filePath: string;
   thumbPath: string | null;

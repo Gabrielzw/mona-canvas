@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { FolderOpen, Globe, Image, Pencil, Plus, Search, Upload, X } from "lucide-react";
+import { FolderOpen, Globe, Image, Music2, Pencil, Plus, Search, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/ai";
@@ -12,7 +12,7 @@ import { useProjectStore } from "@/stores/project";
 import { useSettingsStore } from "@/stores/settings";
 import type { MonaNode } from "@/types/canvas";
 
-const types = { all: "全部", image: "图片", video: "视频", text: "提示词" };
+const types = { all: "全部", image: "图片", audio: "音频", video: "视频", text: "提示词" };
 
 export default function AssetsPage() {
   const project = useCanvasStore(s => s.projectId);
@@ -154,11 +154,12 @@ export default function AssetsPage() {
       {notice && <p role="status" className="text-success">{notice}</p>}
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {!shown.length && <p className="rounded-3xl border border-dashed p-16 text-center text-muted-foreground">
-        {!desktop ? "请在桌面端管理本地素材" : items.length ? "没有匹配项，试试其他关键词或类型" : "暂无素材，点击「导入本地素材」添加图片或视频"}</p>}
+        {!desktop ? "请在桌面端管理本地素材" : items.length ? "没有匹配项，试试其他关键词或类型" : "暂无素材，点击「导入本地素材」添加图片、音频或视频"}</p>}
       <div className="grid grid-cols-3 gap-4 lg:grid-cols-4">
         {shown.map(a => <article key={a.id} className="flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-card">
           <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-muted">
             {a.kind === "text" ? <p className="line-clamp-4 px-4 leading-relaxed break-all whitespace-pre-wrap">{a.content}</p>
+              : a.kind === "audio" ? <Music2 className="text-muted-foreground" />
               : a.thumbPath ? <img src={toAssetUrl(a.thumbPath)} loading="lazy" className="absolute size-full object-contain" alt={a.name} />
                 : <Image className="text-muted-foreground" />}
             <span className="absolute top-2 left-2 rounded-full bg-media/75 px-2 py-1 text-[10px] text-media-foreground">{types[a.kind]}</span>

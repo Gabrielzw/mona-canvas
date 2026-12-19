@@ -14,6 +14,33 @@ use uuid::Uuid;
 
 const THUMB_MAX_DIM: u32 = 480;
 
+#[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind {
+    Image,
+    Audio,
+    Video,
+}
+
+impl MediaKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Audio => "audio",
+            Self::Video => "video",
+        }
+    }
+
+    pub fn reference(port: &str, source: &str) -> Option<Self> {
+        match (port, source) {
+            ("reference", "imageInput" | "image" | "frame") => Some(Self::Image),
+            ("referenceAudio", "audioInput") => Some(Self::Audio),
+            ("referenceVideo", "videoInput" | "video") => Some(Self::Video),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedMedia {
@@ -32,6 +59,7 @@ fn classify_extension(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => Some("image"),
         "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" => Some("video"),
+        "mp3" | "wav" | "m4a" | "aac" => Some("audio"),
         _ => None,
     }
 }
@@ -73,7 +101,9 @@ pub fn import_media(
         .and_then(|e| e.to_str())
         .unwrap_or("");
     let kind = classify_extension(ext).ok_or_else(|| {
-        AppError::InvalidConfig(format!("不支持的文件格式: .{ext}（仅支持常见图片与视频）"))
+        AppError::InvalidConfig(format!(
+            "不支持的文件格式: .{ext}（仅支持常见图片、音频与视频）"
+        ))
     })?;
     if let Some(expected) = expected_kind {
         if expected != kind {
@@ -112,6 +142,8 @@ pub fn import_media(
             AppError::InvalidConfig(format!("无法生成图片缩略图: {err}"))
         })?;
         (Some(w), Some(h), Some(saved.to_string_lossy().into_owned()))
+    } else if kind == "audio" {
+        (None, None, None)
     } else if let Some(poster) = ffmpeg::poster(&dest_path, &thumbnail) {
         duration_sec = poster.duration;
         (

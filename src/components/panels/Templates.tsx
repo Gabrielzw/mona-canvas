@@ -130,7 +130,7 @@ export function TemplateDialog({ projectId }: { projectId: string }) {
           <Dialog.Close title="关闭" className="rounded-full p-1 hover:bg-accent"><X size={16} /></Dialog.Close>
         </div>
         <Dialog.Description className="flex items-center gap-1.5 text-muted-foreground"><LockKeyhole size={13} />
-          自动移除密钥、本地路径和运行历史。视频输入保留为空节点。
+          自动移除密钥、本地路径和运行历史。音频与视频输入保留为空节点。
         </Dialog.Description>
         <div className="node-segments">
           <button disabled={busy} aria-pressed={!exporting} onClick={() => setExporting(false)}>导入与复用</button>

@@ -1,7 +1,20 @@
-import type { MonaEdge, MonaNode, MonaNodeType, PortDef, PortType } from "@/types/canvas";
+import type { MediaKind, MonaEdge, MonaNode, MonaNodeType, PortDef, PortType } from "@/types/canvas";
 
 const prompt: PortDef = { id: "in", label: "提示词", type: "text", direction: "input" };
-const reference: PortDef = { id: "reference", label: "参考图", type: "image", direction: "input" };
+const reference = { id: "reference", label: "参考图", type: "image", direction: "input" } as const;
+export const referencePorts: (PortDef & { type: MediaKind })[] = [
+  reference,
+  { id: "referenceAudio", label: "参考音频", type: "audio", direction: "input" },
+  { id: "referenceVideo", label: "参考视频", type: "video", direction: "input" },
+];
+
+export function isReference(handle?: string | null) {
+  return referencePorts.some(p => p.id === handle);
+}
+
+export function sharedInput(target: MonaNodeType | undefined, source?: PortType) {
+  return target && NODE_PORTS[target].find(p => isReference(p.id) && p.type === source);
+}
 
 // Extra drop targets fan out only during connections. Resting edges share the center.
 export function handleOffset(id?: string | null) {
@@ -14,8 +27,7 @@ export function dropPort(nodes: MonaNode[], source: string, target: string, hand
   if (handle !== "in") return handle;
   const src = nodes.find(n => n.id === source);
   const dst = nodes.find(n => n.id === target);
-  return getPortDef(src?.type, "out", "output")?.type === "image" &&
-    getPortDef(dst?.type, "reference", "input") ? "reference" : handle;
+  return sharedInput(dst?.type, getPortDef(src?.type, "out", "output")?.type)?.id ?? handle;
 }
 
 export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
@@ -26,7 +38,7 @@ export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
   llm: [prompt, reference, { id: "out", label: "文本", type: "text", direction: "output" }],
   image: [prompt, reference, { id: "out", label: "图片", type: "image", direction: "output" }],
   video: [
-    prompt, reference,
+    prompt, ...referencePorts,
     { id: "first", label: "首帧", type: "image", direction: "input" },
     { id: "last", label: "尾帧", type: "image", direction: "input" },
     { id: "out", label: "视频", type: "video", direction: "output" },
@@ -40,6 +52,9 @@ export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
   ],
   videoInput: [
     { id: "out", label: "video", type: "video", direction: "output" },
+  ],
+  audioInput: [
+    { id: "out", label: "音频", type: "audio", direction: "output" },
   ],
   note: [],
   group: [],
@@ -97,17 +112,21 @@ export function validateConnection(
     };
   }
 
-  if (inPort.type === "video" && existingEdges.some(edge => edge.target === targetId)) {
+  const connected = existingEdges.filter(edge => edge.target === targetId);
+  if (connected.some(edge => edge.source === sourceId && (edge.targetHandle ?? "in") === inPort.id)) {
+    return { valid: false, reason: "该连线已存在" };
+  }
+  if (targetNode.type === "frame" && connected.length) {
     return { valid: false, reason: "抽帧节点只能连接一个视频" };
   }
-  if (inPort.type === "image") {
-    const connected = existingEdges.filter((edge) => edge.target === targetId);
+  const multi = targetNode.type === "video" && isReference(inPort.id);
+  if (targetNode.type === "video" && inPort.id !== "in" && connected.some(({ targetHandle }) =>
+    targetHandle && targetHandle !== "in" && isReference(targetHandle) !== multi)) {
+    return { valid: false, reason: "多参考与首尾帧不能同时使用" };
+  }
+  if (inPort.type === "image" && !multi) {
     if (connected.some((edge) => edge.targetHandle === inPort.id)) {
       return { valid: false, reason: "此图片端口已有连线，请先断开" };
-    }
-    if (targetNode.type === "video" && connected.some(({ targetHandle }) =>
-      targetHandle && targetHandle !== "in" && (targetHandle === "reference") !== (inPort.id === "reference"))) {
-      return { valid: false, reason: "参考图与首尾帧不能同时使用" };
     }
   }
 

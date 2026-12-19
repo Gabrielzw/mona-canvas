@@ -1,7 +1,7 @@
 use super::store::Output;
 use crate::{
     config::{AppError, AppResult},
-    media::ffmpeg::Frame,
+    media::{ffmpeg::Frame, MediaKind},
     providers::{settings::Settings, Kind},
 };
 use serde::{Deserialize, Serialize};
@@ -46,7 +46,7 @@ impl Node {
 
 // Use immutable output IDs (the producing task's ID), never "latest" at dispatch.
 #[derive(Serialize, Deserialize, Clone)]
-pub enum Picture {
+pub enum MediaSource {
     Asset(String),
     Output(String),
 }
@@ -83,7 +83,7 @@ impl Text {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
     #[serde(default)]
-    pub frame: Option<(Picture, Frame)>,
+    pub frame: Option<(MediaSource, Frame)>,
     pub settings: Settings,
     pub kind: Kind,
     pub model: String,
@@ -92,9 +92,12 @@ pub struct Job {
     pub temperature: f64,
     pub size: String,
     pub duration: u32,
-    pub reference: Option<Picture>,
-    pub first: Option<Picture>,
-    pub last: Option<Picture>,
+    // Retain the single-image field for chat, images and previously queued videos.
+    pub reference: Option<MediaSource>,
+    #[serde(default)]
+    pub references: Vec<(MediaKind, MediaSource)>,
+    pub first: Option<MediaSource>,
+    pub last: Option<MediaSource>,
     pub dependencies: Vec<String>,
 }
 
@@ -164,6 +167,20 @@ impl<'a> Planner<'a> {
         Ok(Text::Template(template, inputs))
     }
 
+    fn media(&mut self, src: &Node) -> AppResult<MediaSource> {
+        if src.kind().is_some() {
+            return Ok(MediaSource::Output(self.result(src)?));
+        }
+        let asset = src.string("assetId");
+        if asset.is_empty() {
+            return Err(AppError::Ai(format!(
+                "请为「{}」添加本地素材",
+                src.string("title")
+            )));
+        }
+        Ok(MediaSource::Asset(asset.into()))
+    }
+
     fn job(&mut self, node: &Node, kind: Kind, s: &Settings) -> AppResult<Job> {
         let invalid = |msg: &str| AppError::Ai(format!("「{}」{msg}", node.string("title")));
         if node.ty == "frame" {
@@ -179,13 +196,10 @@ impl<'a> Planner<'a> {
                 return Err(invalid("视频端口无效"));
             }
             let src = self.nodes[edge.source.as_str()];
-            let video = match src.ty.as_str() {
-                "videoInput" if !src.string("assetId").is_empty() => {
-                    Picture::Asset(src.string("assetId").into())
-                }
-                "video" => Picture::Output(self.result(src)?),
-                _ => return Err(invalid("请连接有效视频")),
-            };
+            if !matches!(src.ty.as_str(), "videoInput" | "video") {
+                return Err(invalid("请连接有效视频"));
+            }
+            let video = self.media(src)?;
             let frame = match node.string("mode") {
                 "first" => Frame::First,
                 "last" => Frame::Last,
@@ -209,6 +223,7 @@ impl<'a> Planner<'a> {
                 size: String::new(),
                 duration: 0,
                 reference: None,
+                references: vec![],
                 first: None,
                 last: None,
                 dependencies: std::mem::take(&mut self.dependencies),
@@ -231,6 +246,8 @@ impl<'a> Planner<'a> {
             return Err(invalid("请填写提示词或连接文本"));
         }
         let mut reference = None;
+        let mut references = Vec::new();
+        let mut seen = HashSet::new();
         let mut first = None;
         let mut last = None;
         for edge in self
@@ -239,9 +256,20 @@ impl<'a> Planner<'a> {
             .cloned()
             .unwrap_or_default()
         {
-            let slot = match edge.target_handle.as_deref().unwrap_or("in") {
+            let port = edge.target_handle.as_deref().unwrap_or("in");
+            let src = self.nodes[edge.source.as_str()];
+            if kind == Kind::Video {
+                if let Some(media) = MediaKind::reference(port, &src.ty) {
+                    if !seen.insert(&src.id) {
+                        return Err(invalid("参考素材重复连线"));
+                    }
+                    references.push((media, self.media(src)?));
+                    continue;
+                }
+            }
+            let slot = match port {
                 "in" => continue,
-                "reference" => &mut reference,
+                "reference" if kind != Kind::Video => &mut reference,
                 "first" if kind == Kind::Video => &mut first,
                 "last" if kind == Kind::Video => &mut last,
                 _ => return Err(invalid("输入端口无效")),
@@ -249,20 +277,16 @@ impl<'a> Planner<'a> {
             if slot.is_some() {
                 return Err(invalid("每个图片端口只能连接一张图片"));
             }
-            let src = self.nodes[edge.source.as_str()];
-            *slot = Some(match src.ty.as_str() {
-                "image" | "frame" => Picture::Output(self.result(src)?),
-                "imageInput" if !src.string("assetId").is_empty() => {
-                    Picture::Asset(src.string("assetId").into())
-                }
-                _ => return Err(invalid("请连接有效图片")),
-            });
+            if !matches!(src.ty.as_str(), "image" | "frame" | "imageInput") {
+                return Err(invalid("请连接有效图片"));
+            }
+            *slot = Some(self.media(src)?);
         }
         if last.is_some() && first.is_none() {
             return Err(invalid("尾帧需要配合首帧使用"));
         }
-        if first.is_some() && reference.is_some() {
-            return Err(invalid("参考图与首尾帧不能同时使用"));
+        if first.is_some() && !references.is_empty() {
+            return Err(invalid("多参考与首尾帧不能同时使用"));
         }
         let duration = node.string("duration").parse().unwrap_or(0);
         let temperature = node.string("temperature").parse().unwrap_or(-1.);
@@ -283,6 +307,7 @@ impl<'a> Planner<'a> {
             size: node.string("size").into(),
             duration,
             reference,
+            references,
             first,
             last,
             dependencies: std::mem::take(&mut self.dependencies),

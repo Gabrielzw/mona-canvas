@@ -5,7 +5,7 @@ import { createNode } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport, importProjectMedia, saveAssetThumbnail } from "@/lib/ipc";
 import { attachReference, flushCanvasWithImports, importMediaIntoExistingNode, importMediaIntoNewNodes } from "@/lib/import-media";
 import { queuePoster } from "@/lib/video-thumb";
-import { dropPort, validateConnection } from "@/lib/ports";
+import { dropPort, referencePorts, validateConnection } from "@/lib/ports";
 import { instantiate, portableGraph } from "@/lib/templates";
 import { matchesAsset, type Asset } from "@/lib/library";
 import { useCanvasStore } from "@/stores/canvas";
@@ -63,7 +63,8 @@ it("routes quick-add to image inputs and keeps video reference modes exclusive",
   expect(edges[0].targetHandle).toBe("reference");
   const connect = (port: string) => validateConnection(nodes, other.id, "out", video.id, port, edges);
   expect(connect("first").valid).toBe(false);
-  expect(connect("reference").valid).toBe(false);
+  expect(connect("reference").valid).toBe(true);
+  expect(validateConnection(nodes, image.id, "out", video.id, "reference", edges).valid).toBe(false);
   expect(connect("in").valid).toBe(false);
   expect(validateConnection(nodes, other.id, "out", video.id, "last", [{ ...edges[0], targetHandle: "first" }]).valid).toBe(true);
   state().undo();
@@ -166,24 +167,52 @@ it("keeps outgoing edges when uploading into an empty generator and restores the
   expect(state().edges).toHaveLength(1);
 });
 
-it("attaches a reference in one undo step and does not replace an occupied target", async () => {
-  const video = createNode("video", pos);
-  load("A", [video]);
-  state().selectNode(video.id);
+it("attaches a reference in one undo step and keeps a single image for image generation", async () => {
+  const image = createNode("image", pos);
+  load("A", [image]);
+  state().selectNode(image.id);
   const port = { id: "reference", label: "参考图", type: "image", direction: "input" } as const;
   vi.mocked(importProjectMedia).mockResolvedValue(picture);
-  await attachReference("A", video.id, port, "image.png");
-  await attachReference("A", video.id, port, "another.png");
+  await attachReference("A", image.id, port, ["image.png"]);
+  await attachReference("A", image.id, port, ["another.png"]);
   expect(state().nodes).toHaveLength(2);
   expect(state().nodes[0].selected).toBe(true);
-  expect(state().edges[0]).toMatchObject({ target: video.id, targetHandle: "reference", source: state().nodes[1].id });
+  expect(state().edges[0]).toMatchObject({ target: image.id, targetHandle: "reference", source: state().nodes[1].id });
   state().disconnect(state().edges[0].id);
   expect(state().edges).toHaveLength(0);
   state().undo();
   expect(state().edges).toHaveLength(1);
   state().undo();
-  expect(state().nodes).toEqual([video]);
+  expect(state().nodes).toEqual([image]);
   expect(state().edges).toHaveLength(0);
+});
+
+it("routes mixed video references, preserves their order through templates and rejects mismatched ports", async () => {
+  const target = createNode("video", pos);
+  load("A", [target]);
+  vi.mocked(importProjectMedia).mockImplementationOnce(async () => picture)
+    .mockResolvedValueOnce({ ...picture, assetId: "second" })
+    .mockResolvedValueOnce({ ...picture, kind: "audio", assetId: "music", filePath: "song.wav", thumbPath: null })
+    .mockResolvedValueOnce({ ...picture, kind: "video", assetId: "movie", filePath: "clip.mp4" });
+  const [image, audio, video] = referencePorts;
+  await attachReference("A", target.id, image, ["a.png", "b.png"]);
+  await attachReference("A", target.id, audio, ["song.wav"]);
+  await attachReference("A", target.id, undefined, ["clip.mp4"]);
+  expect(importProjectMedia).toHaveBeenCalledWith("A", "song.wav", "audio");
+  const { nodes, edges } = state();
+  expect(nodes.map(n => n.type)).toEqual(["video","imageInput","imageInput","audioInput","videoInput"]);
+  expect(new Set(nodes.slice(1).map(n => n.position.y)).size).toBe(4);
+  expect(edges.map(e => e.data?.portType)).toEqual(["image", "image", "audio", "video"]);
+  for (const edge of edges) expect(dropPort(nodes, edge.source, target.id, "in")).toBe(edge.targetHandle);
+  expect(validateConnection(nodes, nodes[3].id, "out", target.id, video.id).valid).toBe(false);
+  expect(validateConnection(nodes, nodes[1].id, "out", target.id, "first", edges.slice(2)).valid).toBe(false);
+  const { graph } = portableGraph(nodes, edges, false, false, {name:"混合", description:"", recommended:""});
+  expect(JSON.stringify(graph)).not.toMatch(/song\.wav|clip\.mp4|assetId/);
+  expect(instantiate(graph, {}).edges.map(e => e.targetHandle)).toEqual(["reference","reference","referenceAudio","referenceVideo"]);
+  state().disconnect(edges[2].id);
+  expect(state().edges.map(e => e.data?.portType)).toEqual(["image", "image", "video"]);
+  state().undo();
+  expect(state().edges).toHaveLength(4);
 });
 
 it("updates aspect and geometry together without mutating prior snapshots", () => {

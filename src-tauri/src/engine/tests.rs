@@ -59,7 +59,7 @@ fn local_frame_jobs_preserve_real_first_middle_last_and_feed_video() {
             pixel[channel] > 100 && pixel[(channel + 1) % 3] < 15 && pixel[(channel + 2) % 3] < 15
         );
         let plans = graph::plan(&raw, "next", false, &Settings::default(), &outputs).unwrap();
-        assert!(matches!(&plans[0].job.first,Some(Picture::Output(id)) if id==&current.id));
+        assert!(matches!(&plans[0].job.first,Some(MediaSource::Output(id)) if id==&current.id));
     }
     assert_eq!(f.db.list_project_assets(&f.project).unwrap().len(), 4);
 }
@@ -97,6 +97,35 @@ impl Drop for Fixture {
         self.db = Database::open(std::path::Path::new(":memory:")).unwrap();
         let _ = std::fs::remove_dir_all(&self.paths.data_root);
     }
+}
+
+#[test]
+fn video_references_validate_sources_exclusivity_and_old_snapshots() {
+    let mut canvas = json!({"nodes":[
+        {"id":"img","type":"imageInput","data":{"assetId":"i"}},
+        {"id":"audio","type":"audioInput","data":{"assetId":"a"}},
+        {"id":"video","type":"video","data":{"prompt":"跳舞","duration":"5"}}
+    ],"edges":[{"source":"img","target":"video","targetHandle":"reference"}]});
+    let plan = |v: &Value| graph::plan(&v.to_string(), "video", false, &Settings::default(), &[]);
+    let jobs = plan(&canvas).unwrap();
+    let mut legacy = serde_json::to_value(&jobs[0].job).unwrap();
+    legacy.as_object_mut().unwrap().remove("references");
+    legacy["reference"] = json!({"Asset":"i"});
+    let old: Job = serde_json::from_value(legacy).unwrap();
+    assert!(old.references.is_empty());
+    assert!(matches!(old.reference, Some(MediaSource::Asset(id)) if id=="i"));
+    canvas["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"source":"audio","target":"video","targetHandle":"referenceAudio"}));
+    assert!(plan(&canvas).is_ok());
+    canvas["edges"][0]["targetHandle"] = json!("first");
+    assert!(plan(&canvas).is_err());
+    canvas["edges"][0]["targetHandle"] = json!("reference");
+    canvas["edges"][1]["targetHandle"] = json!("referenceVideo");
+    assert!(plan(&canvas).is_err());
+    canvas["edges"][1] = canvas["edges"][0].clone();
+    assert!(plan(&canvas).is_err());
 }
 
 #[test]
@@ -294,6 +323,11 @@ fn local_provider_runs_full_graph() {
             "POST /v1/videos",
             "GET /v1/videos/v1",
             "GET /movie",
+            "POST /v1/upload",
+            "POST /v1/upload",
+            "POST /v1/upload",
+            "POST /v1/videos",
+            "GET /remix",
         ] {
             let (mut stream, _) = socket.accept().unwrap();
             let mut reader = BufReader::new(&stream);
@@ -302,6 +336,7 @@ fn local_provider_runs_full_graph() {
             assert!(request.starts_with(&format!("{expected} ")), "{request}");
             let mut length = 0;
             let mut auth = false;
+            let mut content_type = String::new();
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
@@ -311,6 +346,9 @@ fn local_provider_runs_full_graph() {
                 let (name, value) = line.split_once(':').unwrap();
                 if name.eq_ignore_ascii_case("content-length") {
                     length = value.trim().parse().unwrap();
+                }
+                if name.eq_ignore_ascii_case("content-type") {
+                    content_type = value.trim().to_string();
                 }
                 if name.eq_ignore_ascii_case("authorization") {
                     auth = true;
@@ -336,9 +374,26 @@ fn local_provider_runs_full_graph() {
                 "GET /v1/images/generations/i1" => {
                     json!({"status":"completed","data":[{"url":format!("{base}/frame")}]})
                 }
+                "POST /v1/upload" if content_type == "video/mp4" => {
+                    assert_eq!(bytes, b"\0\0\0\x18ftypisom");
+                    json!({"url":format!("{base}/clip")})
+                }
+                "POST /v1/upload" if content_type == "audio/mpeg" => {
+                    assert_eq!(bytes, b"ID3-example");
+                    json!({"url":format!("{base}/music")})
+                }
                 "POST /v1/upload" => {
+                    assert_eq!(content_type, "image/png");
                     assert_eq!(bytes, png.get_ref().as_slice());
                     json!({"url":format!("{base}/input")})
+                }
+                "POST /v1/videos" if body["prompt"] == "混合参考" => {
+                    assert_eq!(body["extra_images"], json!([format!("{base}/input")]));
+                    assert_eq!(body["extra_videos"], json!([format!("{base}/clip")]));
+                    assert_eq!(body["extra_audios"], json!([format!("{base}/music")]));
+                    assert!(body.get("image_url").is_none());
+                    assert!(body.get("first_frame_url").is_none());
+                    json!({"video_url":format!("{base}/remix")})
                 }
                 "POST /v1/videos" => {
                     assert_eq!(body["first_frame_url"], format!("{base}/input"));
@@ -354,7 +409,7 @@ fn local_provider_runs_full_graph() {
             };
             let data = match expected {
                 "GET /frame" => png.get_ref().clone(),
-                "GET /movie" => b"\0\0\0\x18ftypisom".to_vec(),
+                "GET /movie" | "GET /remix" => b"\0\0\0\x18ftypisom".to_vec(),
                 _ => serde_json::to_vec(&response).unwrap(),
             };
             write!(
@@ -376,23 +431,38 @@ fn local_provider_runs_full_graph() {
     .unwrap();
     let probe = tauri::async_runtime::block_on(client.probe(false)).unwrap();
     assert_eq!(serde_json::to_value(probe).unwrap()["balance"], 12.34);
-    db.save_project_canvas(&f.project, &f.graph(), "{}", 1, None)
+    let audio = f.paths.cache_dir.join("music.mp3");
+    std::fs::write(&audio, b"ID3-example").unwrap();
+    let asset = crate::media::import_project_media(&f.paths, db, &f.project, &audio, Some("audio"))
+        .unwrap();
+    assert!(asset.thumb_path.is_none());
+    let mut canvas: Value = serde_json::from_str(&f.graph()).unwrap();
+    canvas["nodes"].as_array_mut().unwrap().extend([
+        json!({"id":"audio","type":"audioInput","data":{"assetId":asset.asset_id}}),
+        json!({"id":"remix","type":"video","data":{"prompt":"混合参考","duration":"6"}}),
+    ]);
+    canvas["edges"].as_array_mut().unwrap().extend([
+        json!({"source":"image","target":"remix","targetHandle":"reference"}),
+        json!({"source":"audio","target":"remix","targetHandle":"referenceAudio"}),
+        json!({"source":"video","target":"remix","targetHandle":"referenceVideo"}),
+    ]);
+    db.save_project_canvas(&f.project, &canvas.to_string(), "{}", 1, None)
         .unwrap();
     let (send, recv) = std::sync::mpsc::channel();
     let queue = Queue::start(db.clone(), f.paths.clone(), move |t| {
         let _ = send.send(t);
     })
     .unwrap();
-    assert_eq!(queue.run(&f.project, "llm", true).unwrap(), 3);
+    assert_eq!(queue.run(&f.project, "llm", true).unwrap(), 4);
     let mut done = Vec::new();
-    while done.len() < 3 {
+    while done.len() < 4 {
         let t = recv.recv_timeout(Duration::from_secs(18)).unwrap();
         assert_ne!(t.status, "failed", "{:?}", t.error);
         if t.status == "succeeded" {
             done.push(t.node_id);
         }
     }
-    assert_eq!(done, ["llm", "image", "video"]);
+    assert_eq!(done, ["llm", "image", "video", "remix"]);
     drop(queue);
     assert!(matches!(
         recv.recv_timeout(Duration::from_secs(2)),
@@ -400,13 +470,13 @@ fn local_provider_runs_full_graph() {
     ));
     server.join().unwrap();
     let outputs = db.outputs(&f.project).unwrap();
-    assert_eq!(outputs.len(), 3);
+    assert_eq!(outputs.len(), 4);
     assert!(outputs
         .iter()
         .all(|o| std::path::Path::new(&o.file_path).is_file() && o.active));
-    assert!(std::path::Path::new(outputs[1].thumb_path.as_ref().unwrap()).is_file());
+    assert!(std::path::Path::new(outputs[2].thumb_path.as_ref().unwrap()).is_file());
     assert_eq!(
-        std::fs::read_to_string(&outputs[2].file_path).unwrap(),
+        std::fs::read_to_string(&outputs[3].file_path).unwrap(),
         "海边"
     );
 }

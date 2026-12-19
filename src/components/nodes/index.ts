@@ -12,6 +12,7 @@ export const nodeTypes = {
   text: TextNode,
   imageInput: MediaInputNode,
   videoInput: MediaInputNode,
+  audioInput: MediaInputNode,
   note: TextNode,
   group: GroupNode,
 } as const;

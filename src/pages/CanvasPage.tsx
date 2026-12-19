@@ -90,6 +90,7 @@ function CanvasWorkspace() {
     if (node.type === "group") return "var(--group-border)";
     if (node.type === "imageInput" || node.type === "image" || node.type === "frame") return "var(--port-image)";
     if (node.type === "videoInput" || node.type === "video") return "var(--port-video)";
+    if (node.type === "audioInput") return "var(--port-audio)";
     return "var(--muted-foreground)";
   }, []);
 
@@ -202,7 +203,7 @@ function CanvasWorkspace() {
               画布为空
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              点击底部「+ 节点」添加提示词和 AI 生成节点，或从资源管理器拖入本地图片与视频。
+              点击底部「+ 节点」添加提示词和 AI 生成节点，或从资源管理器拖入本地图片、音频与视频。
             </p>
           </div>
         </div>

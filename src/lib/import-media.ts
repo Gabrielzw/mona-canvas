@@ -1,10 +1,11 @@
 import type { XYPosition } from "@xyflow/react";
 import { importProjectMedia } from "@/lib/ipc";
 import { createMediaNode } from "@/lib/node-factory";
+import { sharedInput } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
-import type { MonaNode, PortDef } from "@/types/canvas";
+import type { MediaKind, MonaNode, PortDef } from "@/types/canvas";
 
-type Target = { id: string; kind: "image" | "video" };
+type Target = { id: string; kind: MediaKind };
 const pending = new Set<Promise<void>>();
 const replacements = new Map<string, symbol>();
 
@@ -77,10 +78,24 @@ export function importMediaIntoExistingNode(projectId: string, id: string, kind:
   return track(importBatch(projectId, [path], { x: 0, y: 0 }, { id, kind }));
 }
 
-export function attachReference(projectId: string, id: string, port: PortDef, path: string) {
-  return track(importProjectMedia(projectId, path, "image").then(media => {
-    const state = useCanvasStore.getState();
-    if (state.projectId !== projectId) return;
-    state.addConnectedNode(id, port, createMediaNode(media, { x: 0, y: 0 }));
-  }).catch(err => useCanvasStore.getState().showToast(String(err))));
+export function attachReference(projectId: string, id: string, port: PortDef | undefined, paths: string[]) {
+  const kind = port?.type;
+  if (kind === "text" || kind === "any") throw new Error("请选择媒体端口");
+  const state = useCanvasStore.getState;
+  const attach = async () => {
+    for (const path of paths) {
+      const target = state().nodes.find(n => n.id === id);
+      if (state().projectId !== projectId || !target) return;
+      if (!port && state().edges.some(e => e.target === id && (e.targetHandle === "first" || e.targetHandle === "last"))) {
+        return state().showToast("请先断开首尾帧连线，再添加参考素材");
+      }
+      try {
+        const media = await importProjectMedia(projectId, path, kind);
+        if (state().projectId !== projectId) return;
+        const input = port ?? sharedInput(target.type, media.kind);
+        if (input) state().addConnectedNode(id, input, createMediaNode(media, { x: 0, y: 0 }));
+      } catch (err) { state().showToast(String(err)); }
+    }
+  };
+  return track(attach());
 }
