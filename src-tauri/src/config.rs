@@ -35,6 +35,9 @@ pub type AppResult<T> = Result<T, AppError>;
 #[serde(rename_all = "camelCase")]
 pub struct DataPaths {
     pub data_root: PathBuf,
+    #[serde(skip)]
+    pub bootstrap_root: PathBuf,
+    pub migration_error: Option<String>,
     pub preferred_root: PathBuf,
     pub is_fallback: bool,
     pub fallback_reason: Option<String>,
@@ -46,18 +49,13 @@ pub struct DataPaths {
     pub templates_dir: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
+    #[default]
     Dark,
     Light,
     System,
-}
-
-impl Default for ThemeMode {
-    fn default() -> Self {
-        Self::Dark
-    }
 }
 
 impl ThemeMode {
@@ -69,7 +67,7 @@ impl ThemeMode {
         }
     }
 
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "dark" => Some(Self::Dark),
             "light" => Some(Self::Light),
@@ -79,18 +77,10 @@ impl ThemeMode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: ThemeMode,
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            theme: ThemeMode::Dark,
-        }
-    }
 }
 
 fn is_dir_writable(dir: &Path) -> std::io::Result<()> {
@@ -103,7 +93,7 @@ fn is_dir_writable(dir: &Path) -> std::io::Result<()> {
 
 /// Resolve the data root following the spec:
 /// 1. `MONA_CANVAS_DATA_DIR` override (if set and writable)
-/// 2. `<exe_dir>/data` when writable (portable / dev)
+/// 2. `<exe_dir>/data` when writable (workspace data/ for debug builds)
 /// 3. Fallback to `%LOCALAPPDATA%/mona-canvas/data` (e.g. when installed under `C:\Program Files\`)
 pub fn resolve_data_paths() -> AppResult<DataPaths> {
     let exe_dir = std::env::current_exe()
@@ -111,11 +101,27 @@ pub fn resolve_data_paths() -> AppResult<DataPaths> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let preferred_root = std::env::var_os("MONA_CANVAS_DATA_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| exe_dir.join(DATA_DIR_NAME));
+    let preferred_root = match std::env::var_os("MONA_CANVAS_DATA_DIR").filter(|v| !v.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None if cfg!(debug_assertions) => {
+            let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join(DATA_DIR_NAME);
+            let legacy = exe_dir.join(DATA_DIR_NAME);
+            if !dev.try_exists()? && legacy.join("app.db").is_file() {
+                let source = strip_verbatim_prefix(fs::canonicalize(legacy)?);
+                crate::workspace::copy_workspace(&source, &dev)?;
+            }
+            dev
+        }
+        None => exe_dir.join(DATA_DIR_NAME),
+    };
 
+    initialize_data_paths(preferred_root)
+}
+
+pub(crate) fn initialize_data_paths(preferred_root: PathBuf) -> AppResult<DataPaths> {
     let (data_root, is_fallback, fallback_reason) = match is_dir_writable(&preferred_root) {
         Ok(()) => (preferred_root.clone(), false, None),
         Err(err) => {
@@ -135,7 +141,12 @@ pub fn resolve_data_paths() -> AppResult<DataPaths> {
     // Strip Windows extended-length prefix (\\?\) so frontend paths and asset URLs stay clean.
     let data_root = strip_verbatim_prefix(data_root);
 
+    let bootstrap_root = data_root;
+    let (data_root, migration_error) = crate::workspace::resolve(&bootstrap_root)?;
+    is_dir_writable(&data_root)?;
     let paths = DataPaths {
+        bootstrap_root,
+        migration_error,
         db_path: data_root.join("app.db"),
         logs_dir: data_root.join("logs"),
         projects_dir: data_root.join("projects"),
@@ -164,7 +175,9 @@ pub fn resolve_data_paths() -> AppResult<DataPaths> {
 #[cfg(windows)]
 pub(crate) fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
         PathBuf::from(stripped)
     } else {
         path
@@ -176,13 +189,16 @@ pub(crate) fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
+pub(crate) fn rebase_path(value: &str, old: &Path, new: &Path) -> String {
+    Path::new(value)
+        .strip_prefix(old)
+        .map(|relative| new.join(relative).to_string_lossy().into_owned())
+        .unwrap_or_else(|_| value.to_string())
+}
+
 impl DataPaths {
     pub fn project_root(&self, project_id: &str) -> AppResult<PathBuf> {
-        if project_id.is_empty()
-            || project_id.contains('/')
-            || project_id.contains('\\')
-            || project_id.contains("..")
-        {
+        if uuid::Uuid::parse_str(project_id).is_err() {
             return Err(AppError::InvalidConfig("invalid project id".into()));
         }
         Ok(self.projects_dir.join(project_id))
@@ -219,10 +235,9 @@ mod tests {
 
     #[test]
     fn creates_data_subdirectories_in_writable_dir() {
-        let temp_root = std::env::temp_dir().join(format!("mona-canvas-test-{}", uuid::Uuid::new_v4()));
-        std::env::set_var("MONA_CANVAS_DATA_DIR", &temp_root);
-        let paths = resolve_data_paths().expect("resolve_data_paths should succeed");
-        std::env::remove_var("MONA_CANVAS_DATA_DIR");
+        let temp_root =
+            std::env::temp_dir().join(format!("mona-canvas-test-{}", uuid::Uuid::new_v4()));
+        let paths = initialize_data_paths(temp_root.clone()).unwrap();
 
         assert!(!paths.is_fallback);
         assert!(paths.logs_dir.is_dir());
@@ -234,4 +249,3 @@ mod tests {
         let _ = fs::remove_dir_all(&temp_root);
     }
 }
-

@@ -46,6 +46,8 @@
   --color-glass-bg: var(--glass-bg);
 
   /* Canvas & port micro-colors */
+  --color-media: var(--media);
+  --color-media-foreground: var(--media-foreground);
   --color-canvas: var(--canvas-bg);
   --color-port-text: var(--port-text);
   --color-port-image: var(--port-image);
@@ -87,6 +89,8 @@
 
 :root {
   --radius: 1rem;
+  --media: oklch(12% 0 0);
+  --media-foreground: oklch(98% 0 0);
 
   /* Light Mode (monochrome base) */
   --background: oklch(99% 0 0);
@@ -341,6 +345,11 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
   padding: 0 !important;
 }
 
+/* Keep the open port menu above adjacent node stacking contexts. */
+.react-flow__node:has([data-quick-menu="true"]) {
+  z-index: 2000 !important;
+}
+
 .react-flow__handle {
   width: 24px !important;
   height: 24px !important;
@@ -392,4 +401,13 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
 
 .react-flow__resize-control.line {
   border-color: transparent !important;
+}
+
+/* Leave the middle of a group available for marquee selection. */
+.react-flow__node-group {
+  pointer-events: none !important;
+  z-index: -10 !important;
+}
+.react-flow__node-group :is(.group-header, .react-flow__resize-control) {
+  pointer-events: auto;
 }

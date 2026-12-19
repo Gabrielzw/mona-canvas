@@ -9,6 +9,7 @@ export function useCanvasFileDrop() {
   const { screenToFlowPosition } = useReactFlow();
   const projectId = useCanvasStore((s) => s.projectId);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [imports, setImports] = useState(0);
 
   useEffect(() => {
     if (!isDesktopRuntime() || !projectId) return;
@@ -28,17 +29,17 @@ export function useCanvasFileDrop() {
           setIsDraggingFiles(false);
           if (!payload.paths || payload.paths.length === 0) return;
           const dpr = window.devicePixelRatio || 1;
-          const flowPos = screenToFlowPosition({
-            x: payload.position.x / dpr,
-            y: payload.position.y / dpr,
-          });
-          void importMediaIntoNewNodes(projectId, payload.paths, flowPos).then(
-            (count) => {
-              if (count > 0) {
-                useCanvasStore.getState().showToast(`已导入 ${count} 个本地素材节点`);
-              }
-            },
-          );
+          const point = { x: payload.position.x / dpr, y: payload.position.y / dpr };
+          const flowPos = screenToFlowPosition(point);
+          const nodeId = document.elementFromPoint(point.x, point.y)
+            ?.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+          const node = useCanvasStore.getState().nodes.find((item) => item.id === nodeId);
+          const target = node && (node.type === "imageInput" || node.type === "videoInput") && !node.data.filePath
+            ? { id: node.id, kind: node.type === "imageInput" ? "image" as const : "video" as const }
+            : undefined;
+          setImports((n) => n + 1);
+          void importMediaIntoNewNodes(projectId, payload.paths, flowPos, target)
+            .finally(() => setImports((n) => n - 1));
         }
       })
       .then((fn) => {
@@ -56,5 +57,5 @@ export function useCanvasFileDrop() {
     };
   }, [projectId, screenToFlowPosition]);
 
-  return { isDraggingFiles };
+  return { isDraggingFiles, isImportingFiles: imports > 0 };
 }

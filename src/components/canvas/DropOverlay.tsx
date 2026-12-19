@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Upload } from "lucide-react";
+import { Loader2, Upload } from "lucide-react";
 import { TRANSITION_PANEL } from "@/lib/motion";
 
-export function DropOverlay({ visible }: { visible: boolean }) {
+export function DropOverlay({ visible, importing = false }: { visible: boolean; importing?: boolean }) {
   return (
     <AnimatePresence>
       {visible && (
@@ -15,13 +15,13 @@ export function DropOverlay({ visible }: { visible: boolean }) {
         >
           <div className="surface-glass flex flex-col items-center gap-2 rounded-2xl px-8 py-6 text-center">
             <div className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground">
-              <Upload className="size-4" />
+              {importing ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
             </div>
             <div className="font-display text-sm font-semibold text-foreground">
-              释放文件以导入到画布
+              {importing ? "正在导入素材..." : "释放文件以导入到画布"}
             </div>
             <div className="font-mono text-[11px] text-muted-foreground">
-              支持图片（PNG/JPG/WEBP/GIF）与视频（MP4/MOV/WEBM）
+              {importing ? "正在复制文件并生成缩略图" : "支持图片（PNG/JPG/WEBP/GIF）与视频（MP4/MOV/WEBM）"}
             </div>
           </div>
         </motion.div>

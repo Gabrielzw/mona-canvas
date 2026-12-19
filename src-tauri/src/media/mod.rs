@@ -5,6 +5,7 @@ use crate::config::{strip_verbatim_prefix, AppError, AppResult, DataPaths};
 use crate::db::projects::NewAssetRecord;
 use crate::db::Database;
 use image::imageops::FilterType;
+use image::{DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage};
 use serde::Serialize;
 use serde_json::json;
 use std::fs;
@@ -39,6 +40,7 @@ pub fn import_project_media(
     db: &Database,
     project_id: &str,
     source_path: &Path,
+    expected_kind: Option<&str>,
 ) -> AppResult<ImportedMedia> {
     if !source_path.is_file() {
         return Err(AppError::NotFound(format!(
@@ -54,6 +56,13 @@ pub fn import_project_media(
     let kind = classify_extension(ext).ok_or_else(|| {
         AppError::InvalidConfig(format!("不支持的文件格式: .{ext}（仅支持常见图片与视频）"))
     })?;
+    if let Some(expected) = expected_kind {
+        if expected != kind {
+            return Err(AppError::InvalidConfig(format!(
+                "文件类型不匹配：需要 {expected}，实际为 {kind}"
+            )));
+        }
+    }
 
     let display_name = source_path
         .file_name()
@@ -66,35 +75,20 @@ pub fn import_project_media(
     let dest_filename = format!("{asset_id}.{}", ext.to_ascii_lowercase());
     let dest_path = strip_verbatim_prefix(dirs.inputs.join(&dest_filename));
 
-    fs::copy(source_path, &dest_path)?;
-    let size_bytes = fs::metadata(&dest_path)?.len();
-
-    let mut width: Option<u32> = None;
-    let mut height: Option<u32> = None;
-    let mut thumb_path: Option<String> = None;
-
-    if kind == "image" {
-        if let Ok((w, h)) = image::image_dimensions(&dest_path) {
-            width = Some(w);
-            height = Some(h);
-        }
-        match generate_image_thumbnail(&dest_path, &dirs.thumbnails.join(format!("{asset_id}.jpg")))
-        {
-            Ok((tw, th, saved)) => {
-                if width.is_none() || height.is_none() {
-                    width = Some(tw);
-                    height = Some(th);
-                }
-                thumb_path = Some(saved.to_string_lossy().into_owned());
-            }
-            Err(err) => {
-                log::warn!(
-                    "Failed to generate thumbnail for '{}': {err}",
-                    dest_path.display()
-                );
-            }
-        }
-    }
+    let size_bytes = fs::copy(source_path, &dest_path).inspect_err(|_| {
+        let _ = fs::remove_file(&dest_path);
+    })?;
+    let (width, height, thumb_path) = if kind == "image" {
+        let thumbnail = dirs.thumbnails.join(format!("{asset_id}.jpg"));
+        let (w, h, saved) = generate_image_thumbnail(&dest_path, &thumbnail).map_err(|err| {
+            let _ = fs::remove_file(&dest_path);
+            let _ = fs::remove_file(&thumbnail);
+            AppError::InvalidConfig(format!("无法生成图片缩略图: {err}"))
+        })?;
+        (Some(w), Some(h), Some(saved.to_string_lossy().into_owned()))
+    } else {
+        (None, None, None)
+    };
 
     let file_path_str = dest_path.to_string_lossy().into_owned();
     let meta_json = json!({
@@ -105,7 +99,7 @@ pub fn import_project_media(
     })
     .to_string();
 
-    db.insert_asset(NewAssetRecord {
+    let insert_result = db.insert_asset(NewAssetRecord {
         id: &asset_id,
         scope: "project",
         project_id: Some(project_id),
@@ -114,7 +108,14 @@ pub fn import_project_media(
         thumb_path: thumb_path.as_deref(),
         name: &display_name,
         meta_json: &meta_json,
-    })?;
+    });
+    if let Err(err) = insert_result {
+        let _ = fs::remove_file(&dest_path);
+        if let Some(thumb) = &thumb_path {
+            let _ = fs::remove_file(thumb);
+        }
+        return Err(err);
+    }
 
     Ok(ImportedMedia {
         asset_id,
@@ -129,18 +130,33 @@ pub fn import_project_media(
 }
 
 fn generate_image_thumbnail(src: &Path, dst: &Path) -> Result<(u32, u32, PathBuf), String> {
-    let img = image::open(src).map_err(|e| e.to_string())?;
+    let img = decode_oriented_image(src)?;
     let (w, h) = (img.width(), img.height());
     let resized = if w > THUMB_MAX_DIM || h > THUMB_MAX_DIM {
         img.resize(THUMB_MAX_DIM, THUMB_MAX_DIM, FilterType::Triangle)
     } else {
         img
     };
-    let rgb = resized.to_rgb8();
+    let rgba = resized.to_rgba8();
+    let mut background =
+        RgbaImage::from_pixel(rgba.width(), rgba.height(), Rgba([255, 255, 255, 255]));
+    image::imageops::overlay(&mut background, &rgba, 0, 0);
+    let rgb = image::DynamicImage::ImageRgba8(background).to_rgb8();
     let dst_clean = strip_verbatim_prefix(dst.to_path_buf());
     rgb.save_with_format(&dst_clean, image::ImageFormat::Jpeg)
         .map_err(|e| e.to_string())?;
     Ok((w, h, dst_clean))
+}
+
+fn decode_oriented_image(src: &Path) -> Result<DynamicImage, String> {
+    let mut decoder = ImageReader::open(src)
+        .map_err(|err| err.to_string())?
+        .into_decoder()
+        .map_err(|err| err.to_string())?;
+    let orientation = decoder.orientation().map_err(|err| err.to_string())?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|err| err.to_string())?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 pub fn save_asset_thumbnail(
@@ -150,18 +166,19 @@ pub fn save_asset_thumbnail(
     asset_id: &str,
     bytes: &[u8],
 ) -> AppResult<String> {
-    if asset_id.is_empty()
-        || asset_id.contains('/')
-        || asset_id.contains('\\')
-        || asset_id.contains("..")
-    {
-        return Err(AppError::InvalidConfig("invalid asset id".into()));
+    db.require_project_video(project_id, asset_id)?;
+    if bytes.len() > 2 * 1024 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Err(AppError::InvalidConfig("无效的 JPEG 封面".into()));
     }
     let dirs = data_paths.ensure_project_dirs(project_id)?;
-    let dst = strip_verbatim_prefix(dirs.thumbnails.join(format!("{asset_id}.jpg")));
-    fs::write(&dst, bytes)?;
+    let dst = dirs.thumbnails.join(format!("{asset_id}.jpg"));
+    let temp = dirs.thumbnails.join(format!("{}.tmp", Uuid::new_v4()));
+    if let Err(err) = fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, &dst)) {
+        let _ = fs::remove_file(&temp);
+        return Err(err.into());
+    }
     let dst_str = dst.to_string_lossy().into_owned();
-    db.update_asset_thumb(asset_id, &dst_str)?;
+    db.update_asset_thumb(project_id, asset_id, &dst_str)?;
     Ok(dst_str)
 }
 

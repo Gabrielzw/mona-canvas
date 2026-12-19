@@ -27,7 +27,8 @@ export const TextNode = memo(function TextNode({ id, data, selected }: TextProps
   return (
     <NodeShell
       id={id}
-      title={data.title || "文本 / 提示词"}
+      title={data.title ?? ""}
+      defaultTitle="文本 / 提示词"
       icon={<Type className="size-3" />}
       selected={selected}
       inputs={TEXT_INPUTS}

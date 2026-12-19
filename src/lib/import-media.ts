@@ -1,115 +1,75 @@
-import { importProjectMedia, saveAssetThumbnail, toAssetUrl } from "@/lib/ipc";
-import { createMediaNode } from "@/lib/node-factory";
-import { captureVideoThumbnail } from "@/lib/video-thumb";
-import { useCanvasStore } from "@/stores/canvas";
-import type { ImportedMedia } from "@/types/canvas";
 import type { XYPosition } from "@xyflow/react";
+import { importProjectMedia } from "@/lib/ipc";
+import { createMediaNode } from "@/lib/node-factory";
+import { useCanvasStore } from "@/stores/canvas";
+import type { MonaNode } from "@/types/canvas";
 
-function hydrateVideoThumbnailAsync(
-  projectId: string,
-  nodeId: string,
-  media: ImportedMedia,
-): void {
-  if (media.kind !== "video" || media.thumbPath) return;
-  const assetUrl = toAssetUrl(media.filePath);
-  if (!assetUrl) return;
+type Target = { id: string; kind: "image" | "video" };
+const pending = new Set<Promise<void>>();
+const replacements = new Map<string, symbol>();
 
-  void captureVideoThumbnail(assetUrl).then(async (captured) => {
-    if (!captured) return;
-    try {
-      const thumbPath = await saveAssetThumbnail(
-        projectId,
-        media.assetId,
-        captured.jpegBytes,
-      );
-      const store = useCanvasStore.getState();
-      if (store.projectId !== projectId) return;
-      store.updateNodeData(
-        nodeId,
-        {
-          thumbPath,
-          width: captured.width,
-          height: captured.height,
-          durationSec: captured.durationSec,
-        },
-        { recordHistory: false, markDirty: true },
-      );
-    } catch (err) {
-      console.warn("Failed to persist video thumbnail:", err);
-    }
-  });
+// Closing or leaving the canvas must include batches started during the last write.
+export async function flushCanvasWithImports(): Promise<boolean> {
+  do {
+    while (pending.size) await Promise.allSettled([...pending]);
+    if (!(await useCanvasStore.getState().saveNow())) return false;
+  } while (pending.size);
+  return true;
 }
 
-export async function importMediaIntoNewNodes(
-  projectId: string,
-  filePaths: string[],
-  origin: XYPosition,
-): Promise<number> {
-  const store = useCanvasStore.getState();
-  const createdNodes = [];
-  const videosToThumb: { nodeId: string; media: ImportedMedia }[] = [];
-  let offsetIndex = 0;
+function track(task: Promise<void>) {
+  pending.add(task);
+  return task.finally(() => pending.delete(task));
+}
 
-  for (const path of filePaths) {
+async function importBatch(projectId: string, paths: string[], origin: XYPosition, target?: Target) {
+  const state = useCanvasStore.getState;
+  if (state().projectId !== projectId) return;
+  const created: MonaNode[] = [];
+  const failures: string[] = [];
+  let replaced = false;
+  for (const [i, path] of paths.entries()) {
+    if (state().projectId !== projectId) return;
+    const slot = i === 0 ? target : undefined;
+    const ticket = Symbol();
+    const original = slot && state().nodes.find((n) => n.id === slot.id);
+    if (slot) {
+      if (!original || original.type !== `${slot.kind}Input`) return;
+      replacements.set(slot.id, ticket);
+    }
     try {
-      const media = await importProjectMedia(projectId, path);
+      const media = await importProjectMedia(projectId, path, slot?.kind);
+      if (state().projectId !== projectId) return;
       const node = createMediaNode(media, {
-        x: origin.x + offsetIndex * 40,
-        y: origin.y + offsetIndex * 32,
+        x: origin.x + (target ? 360 : 0) + created.length * 40,
+        y: origin.y + created.length * 32,
       });
-      createdNodes.push(node);
-      if (media.kind === "video") {
-        videosToThumb.push({ nodeId: node.id, media });
-      }
-      offsetIndex += 1;
+      if (slot) {
+        const current = state().nodes.find((n) => n.id === slot.id);
+        if (replacements.get(slot.id) !== ticket || !current || current.data.assetId !== original?.data.assetId) continue;
+        state().updateNodeData(slot.id, {
+          ...node.data, title: current.data.title, durationSec: undefined,
+        }, { recordHistory: true });
+        replaced = true;
+      } else created.push(node);
     } catch (err) {
-      store.showToast(String(err));
+      failures.push(String(err));
+    } finally {
+      if (slot && replacements.get(slot.id) === ticket) replacements.delete(slot.id);
     }
   }
-
-  if (createdNodes.length > 0) {
-    store.addNodes(createdNodes);
-    for (const item of videosToThumb) {
-      hydrateVideoThumbnailAsync(projectId, item.nodeId, item.media);
-    }
-  }
-
-  return createdNodes.length;
+  if (state().projectId !== projectId) return;
+  if (created.length) state().addNodes(created);
+  const count = created.length + Number(replaced);
+  if (failures.length) {
+    state().showToast(`已导入 ${count} 个，${failures.length} 个失败：${failures[0]}`);
+  } else if (count) state().showToast(`已导入 ${count} 个本地素材`);
 }
 
-export async function importMediaIntoExistingNode(
-  projectId: string,
-  nodeId: string,
-  expectedKind: "image" | "video",
-  sourcePath: string,
-): Promise<void> {
-  const store = useCanvasStore.getState();
-  try {
-    const media = await importProjectMedia(projectId, sourcePath);
-    if (media.kind !== expectedKind) {
-      store.showToast(
-        expectedKind === "image" ? "请选择图片格式的文件" : "请选择视频格式的文件",
-      );
-      return;
-    }
-    store.updateNodeData(
-      nodeId,
-      {
-        assetId: media.assetId,
-        fileName: media.name,
-        filePath: media.filePath,
-        thumbPath: media.thumbPath ?? undefined,
-        width: media.width ?? undefined,
-        height: media.height ?? undefined,
-        sizeBytes: media.sizeBytes,
-        ...(expectedKind === "video" ? { durationSec: undefined } : {}),
-      },
-      { recordHistory: true, markDirty: true },
-    );
-    if (media.kind === "video") {
-      hydrateVideoThumbnailAsync(projectId, nodeId, media);
-    }
-  } catch (err) {
-    store.showToast(String(err));
-  }
+export function importMediaIntoNewNodes(projectId: string, paths: string[], origin: XYPosition, target?: Target) {
+  return track(importBatch(projectId, paths, origin, target));
+}
+
+export function importMediaIntoExistingNode(projectId: string, id: string, kind: Target["kind"], path: string) {
+  return track(importBatch(projectId, [path], { x: 0, y: 0 }, { id, kind }));
 }

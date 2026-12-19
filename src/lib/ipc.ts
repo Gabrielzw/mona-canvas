@@ -33,6 +33,11 @@ export async function writeProbeLog(message: string): Promise<void> {
   await invoke("write_probe_log", { message });
 }
 
+export async function openDataFolder(): Promise<void> {
+  assertDesktop();
+  await invoke("open_data_folder");
+}
+
 export function toAssetUrl(localPath: string | null | undefined): string {
   if (!isDesktopRuntime() || !localPath) return "";
   return convertFileSrc(localPath);
@@ -81,6 +86,14 @@ export async function saveProjectCanvas(params: {
   return invoke<string>("save_project_canvas", params);
 }
 
+export async function saveProjectViewport(params: {
+  id: string;
+  viewportJson: string;
+}): Promise<void> {
+  assertDesktop();
+  await invoke("save_project_viewport", params);
+}
+
 export async function openProjectFolder(id: string): Promise<void> {
   assertDesktop();
   await invoke("open_project_folder", { id });
@@ -91,18 +104,21 @@ export async function openProjectFolder(id: string): Promise<void> {
 export async function importProjectMedia(
   projectId: string,
   sourcePath: string,
+  expectedKind?: "image" | "video",
 ): Promise<ImportedMedia> {
   assertDesktop();
-  return invoke<ImportedMedia>("import_project_media", { projectId, sourcePath });
+  return invoke<ImportedMedia>("import_project_media", { projectId, sourcePath, expectedKind });
 }
 
 export async function saveAssetThumbnail(
   projectId: string,
   assetId: string,
-  bytes: number[],
+  bytes: Uint8Array,
 ): Promise<string> {
   assertDesktop();
-  return invoke<string>("save_asset_thumbnail", { projectId, assetId, bytes });
+  return invoke<string>("save_asset_thumbnail", bytes, {
+    headers: { "x-project-id": projectId, "x-asset-id": assetId },
+  });
 }
 
 export async function pickMediaFiles(
@@ -130,4 +146,11 @@ export async function pickMediaFiles(
 
   if (!selected) return [];
   return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function scheduleWorkspace(cancel: boolean) {
+  assertDesktop();
+  const parent = cancel ? null : await openDialog({ directory: true, multiple: false, title: "选择新工作空间的上级目录" });
+  if (!cancel && !parent) return;
+  await invoke("schedule_workspace", { parent });
 }

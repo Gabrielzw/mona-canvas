@@ -45,24 +45,14 @@ export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[]): strin
 }
 
 export function parseCanvasJson(raw: string): CanvasDocument {
-  try {
-    const parsed = JSON.parse(raw) as Partial<CanvasDocument> | null;
-    if (!parsed || typeof parsed !== "object") {
-      return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, nodes: [], edges: [] };
-    }
-    const version =
-      typeof parsed.schema_version === "number" ? parsed.schema_version : 1;
-    const nodes = Array.isArray(parsed.nodes) ? (parsed.nodes as MonaNode[]) : [];
-    const edges = Array.isArray(parsed.edges) ? (parsed.edges as MonaEdge[]) : [];
-    // Future schema migrations hook in here when version < CURRENT_CANVAS_SCHEMA_VERSION.
-    return {
-      schema_version: Math.max(version, CURRENT_CANVAS_SCHEMA_VERSION),
-      nodes,
-      edges,
-    };
-  } catch {
-    return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, nodes: [], edges: [] };
+  const parsed = JSON.parse(raw) as CanvasDocument;
+  if (!Array.isArray(parsed?.nodes) || !Array.isArray(parsed.edges)) {
+    throw new Error("画布数据损坏，已停止加载以保护原项目");
   }
+  if ((parsed.schema_version ?? 1) !== CURRENT_CANVAS_SCHEMA_VERSION) {
+    throw new Error("不支持此画布版本，请升级应用后再打开");
+  }
+  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges) };
 }
 
 export function parseViewportJson(raw: string): CanvasViewport {
@@ -70,8 +60,8 @@ export function parseViewportJson(raw: string): CanvasViewport {
     const parsed = JSON.parse(raw) as Partial<CanvasViewport> | null;
     if (
       parsed &&
-      typeof parsed.x === "number" &&
-      typeof parsed.y === "number" &&
+      typeof parsed.x === "number" && Number.isFinite(parsed.x) &&
+      typeof parsed.y === "number" && Number.isFinite(parsed.y) &&
       typeof parsed.zoom === "number" &&
       Number.isFinite(parsed.zoom) &&
       parsed.zoom > 0
@@ -88,7 +78,7 @@ export function parseViewportJson(raw: string): CanvasViewport {
 export function deriveProjectCover(nodes: MonaNode[]): string | null {
   for (const node of nodes) {
     if (node.type === "imageInput" || node.type === "videoInput") {
-      const thumb = node.data.thumbPath || (node.type === "imageInput" ? node.data.filePath : undefined);
+      const thumb = node.data.thumbPath;
       if (thumb) return thumb;
     }
   }

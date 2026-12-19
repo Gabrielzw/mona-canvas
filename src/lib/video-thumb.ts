@@ -1,5 +1,7 @@
+import { saveAssetThumbnail } from "@/lib/ipc";
+
 export interface CapturedVideoMeta {
-  jpegBytes: number[];
+  jpegBytes: Uint8Array;
   width: number;
   height: number;
   durationSec: number;
@@ -21,7 +23,7 @@ export function captureVideoThumbnail(assetUrl: string): Promise<CapturedVideoMe
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
-    video.preload = "metadata";
+    video.preload = "auto";
     video.crossOrigin = "anonymous";
 
     let settled = false;
@@ -40,10 +42,9 @@ export function captureVideoThumbnail(assetUrl: string): Promise<CapturedVideoMe
     video.onerror = () => finish(null);
 
     video.onloadedmetadata = () => {
-      const targetTime =
-        Number.isFinite(video.duration) && video.duration > 0.2
-          ? Math.min(0.2, video.duration / 4)
-          : 0;
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      if (duration <= 0.2) return;
+      const targetTime = Math.min(0.2, duration / 4);
       try {
         video.currentTime = targetTime;
       } catch {
@@ -51,7 +52,10 @@ export function captureVideoThumbnail(assetUrl: string): Promise<CapturedVideoMe
       }
     };
 
+    let grabbing = false;
     const grabFrame = () => {
+      if (settled || grabbing || video.seeking || video.readyState < 2) return;
+      grabbing = true;
       const vw = video.videoWidth;
       const vh = video.videoHeight;
       if (!vw || !vh) {
@@ -79,7 +83,7 @@ export function captureVideoThumbnail(assetUrl: string): Promise<CapturedVideoMe
             }
             const buf = await blob.arrayBuffer();
             finish({
-              jpegBytes: Array.from(new Uint8Array(buf)),
+              jpegBytes: new Uint8Array(buf),
               width: vw,
               height: vh,
               durationSec: Number.isFinite(video.duration) ? video.duration : 0,
@@ -94,12 +98,37 @@ export function captureVideoThumbnail(assetUrl: string): Promise<CapturedVideoMe
     };
 
     video.onseeked = grabFrame;
-    video.onloadeddata = () => {
-      if (video.currentTime === 0) {
-        grabFrame();
-      }
-    };
+    video.onloadeddata = grabFrame;
 
     video.src = assetUrl;
   });
+}
+
+type Poster = Omit<CapturedVideoMeta, "jpegBytes"> & { thumbPath: string };
+type Consumer = () => boolean;
+const captures = new Map<string, { task: Promise<Poster | null>; consumers: Consumer[] }>();
+let queue = Promise.resolve();
+
+// Copied nodes share one capture and disk write. Skip stale jobs before decoding
+// and again before IPC; each node also checks ownership before applying the result.
+export function queuePoster(projectId: string, assetId: string, url: string, current: Consumer) {
+  const key = `${projectId}:${assetId}`;
+  const existing = captures.get(key);
+  if (existing) {
+    existing.consumers.push(current);
+    return existing.task;
+  }
+  const consumers = [current];
+  const needed = () => consumers.some((check) => check());
+  const task = queue.then(async () => {
+    if (!needed()) return null;
+    const captured = await captureVideoThumbnail(url);
+    if (!captured || !needed()) return null;
+    const { jpegBytes, ...metadata } = captured;
+    const thumbPath = await saveAssetThumbnail(projectId, assetId, jpegBytes);
+    return { ...metadata, thumbPath };
+  }).catch(() => null);
+  captures.set(key, { task, consumers });
+  queue = task.then(() => { captures.delete(key); });
+  return task;
 }

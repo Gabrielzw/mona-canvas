@@ -5,8 +5,10 @@ import {
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  useViewport,
   type Connection,
   type Edge,
+  type FinalConnectionState,
 } from "@xyflow/react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, FolderPlus, Loader2, Workflow } from "lucide-react";
@@ -20,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { useCanvasFileDrop } from "@/hooks/useCanvasFileDrop";
 import { useCanvasShortcuts } from "@/hooks/useCanvasShortcuts";
 import { TRANSITION_PANEL } from "@/lib/motion";
+import { alignmentGuides } from "@/lib/canvas-geometry";
 import { validateConnection } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { useSettingsStore } from "@/stores/settings";
@@ -29,6 +32,19 @@ interface CanvasPageProps {
   loadingProject: boolean;
   loadError: string | null;
   onQuickCreateProject: () => void;
+}
+
+function Guides({ nodes }: { nodes: MonaNode[] }) {
+  const { x, y, zoom } = useViewport();
+  const active = nodes.find((n) => n.dragging && n.type !== "group");
+  if (!active) return null;
+  const guides = alignmentGuides(active, nodes, zoom);
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+      {guides.x !== undefined && <div className="absolute inset-y-0 border-l border-dashed border-port-image" style={{ left: x + guides.x * zoom }} />}
+      {guides.y !== undefined && <div className="absolute inset-x-0 border-t border-dashed border-port-image" style={{ top: y + guides.y * zoom }} />}
+    </div>
+  );
 }
 
 function CanvasWorkspace() {
@@ -46,19 +62,22 @@ function CanvasWorkspace() {
   const onNodeDragStart = useCanvasStore((s) => s.onNodeDragStart);
   const onNodeDragStop = useCanvasStore((s) => s.onNodeDragStop);
   const onConnect = useCanvasStore((s) => s.onConnect);
+  const showToast = useCanvasStore((s) => s.showToast);
   const setViewport = useCanvasStore((s) => s.setViewport);
 
   useCanvasShortcuts();
-  const { isDraggingFiles } = useCanvasFileDrop();
+  const { isDraggingFiles, isImportingFiles } = useCanvasFileDrop();
 
   const isValidConnection = useCallback((connection: Connection | Edge) => {
     const currentNodes = useCanvasStore.getState().nodes;
+    const currentEdges = useCanvasStore.getState().edges;
     return validateConnection(
       currentNodes,
       connection.source,
       connection.sourceHandle,
       connection.target,
       connection.targetHandle,
+      currentEdges,
     ).valid;
   }, []);
 
@@ -85,21 +104,50 @@ function CanvasWorkspace() {
         defaultEdgeOptions={{ type: "typed" }}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
-        onNodeDragStart={onNodeDragStart}
+        onNodeDragStart={(_event, node, moving) => onNodeDragStart(node.id, moving.map((n) => n.id))}
         onNodeDragStop={onNodeDragStop}
         onConnect={onConnect}
+        onConnectEnd={(_event, connectionState: FinalConnectionState) => {
+          if (connectionState.isValid === false) {
+            const currentNodes = useCanvasStore.getState().nodes;
+            const fromNode = connectionState.fromNode;
+            const toNode = connectionState.toNode;
+            if (fromNode && toNode && connectionState.fromHandle && connectionState.toHandle) {
+              const fromIsSource = connectionState.fromHandle.type === "source";
+              const source = fromIsSource ? fromNode : toNode;
+              const target = fromIsSource ? toNode : fromNode;
+              const sourceHandle = fromIsSource
+                ? connectionState.fromHandle
+                : connectionState.toHandle;
+              const targetHandle = fromIsSource
+                ? connectionState.toHandle
+                : connectionState.fromHandle;
+              const check = validateConnection(
+                currentNodes,
+                source.id,
+                sourceHandle.id,
+                target.id,
+                targetHandle.id,
+                useCanvasStore.getState().edges,
+              );
+              if (check.reason) showToast(check.reason);
+            }
+          }
+        }}
         isValidConnection={isValidConnection}
+        connectOnClick={false}
         connectionRadius={28}
         onMoveEnd={(_event, vp) => setViewport(vp, true)}
         panOnDrag={interactionMode === "pan" ? true : [1, 2]}
         selectionOnDrag={interactionMode === "select"}
-        selectionMode={SelectionMode.Partial}
+        selectionMode={SelectionMode.Full}
         deleteKeyCode={null}
         minZoom={0.2}
         maxZoom={2.5}
         fitView={false}
         proOptions={{ hideAttribution: true }}
       >
+        <Guides nodes={nodes} />
         <Background
           variant={BackgroundVariant.Dots}
           gap={24}
@@ -153,7 +201,7 @@ function CanvasWorkspace() {
       )}
 
       <CanvasDock />
-      <DropOverlay visible={isDraggingFiles} />
+      <DropOverlay visible={isDraggingFiles || isImportingFiles} importing={isImportingFiles} />
     </div>
   );
 }

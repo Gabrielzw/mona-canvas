@@ -62,20 +62,31 @@ export function useCanvasShortcuts() {
         store.duplicateSelected();
         return;
       }
+      if (mod && key === "a") {
+        e.preventDefault();
+        useCanvasStore.getState().selectAll();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        store.clearSelection();
+        store.setInteractionMode("select");
+        return;
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         store.deleteSelected();
         return;
       }
-      if (!mod && key === "v") {
+      if (!mod && !e.altKey && key === "v") {
         store.setInteractionMode("select");
         return;
       }
-      if (!mod && key === "h") {
+      if (!mod && !e.altKey && key === "h") {
         store.setInteractionMode("pan");
         return;
       }
-      if (e.shiftKey && key === "f") {
+      if (e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && key === "f") {
         e.preventDefault();
         void fitView({ padding: 0.2, duration: 220 });
         return;

@@ -1,4 +1,4 @@
-import type { MonaNode, MonaNodeType, PortDef, PortType } from "@/types/canvas";
+import type { MonaEdge, MonaNode, MonaNodeType, PortDef, PortType } from "@/types/canvas";
 
 export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
   text: [
@@ -6,11 +6,9 @@ export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
     { id: "out", label: "text", type: "text", direction: "output" },
   ],
   imageInput: [
-    { id: "in", label: "image", type: "image", direction: "input" },
     { id: "out", label: "image", type: "image", direction: "output" },
   ],
   videoInput: [
-    { id: "in", label: "video", type: "video", direction: "input" },
     { id: "out", label: "video", type: "video", direction: "output" },
   ],
   note: [],
@@ -41,6 +39,7 @@ export function validateConnection(
   sourceHandle: string | null | undefined,
   targetId: string | null | undefined,
   targetHandle: string | null | undefined,
+  existingEdges: MonaEdge[] = [],
 ): { valid: boolean; portType?: PortType; reason?: string } {
   if (!sourceId || !targetId) {
     return { valid: false, reason: "无效的连接端点" };
@@ -70,6 +69,25 @@ export function validateConnection(
 
   const resolvedType: PortType =
     outPort.type === "any" ? inPort.type : outPort.type;
+
+  const adjacency = new Map<string, string[]>();
+  for (const edge of existingEdges) {
+    const targets = adjacency.get(edge.source) ?? [];
+    targets.push(edge.target);
+    adjacency.set(edge.source, targets);
+  }
+  const stack = [targetId];
+  const visited = new Set<string>();
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current === sourceId) {
+      return { valid: false, reason: "不能创建循环连线" };
+    }
+    if (visited.has(current)) continue;
+    visited.add(current);
+    for (const next of adjacency.get(current) ?? []) stack.push(next);
+  }
+
   return { valid: true, portType: resolvedType };
 }
 

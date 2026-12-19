@@ -12,6 +12,16 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          flow: ["@xyflow/react"],
+          motion: ["framer-motion"],
+        },
+      },
+    },
+  },
   clearScreen: false,
   server: {
     port: 1420,
@@ -25,7 +35,7 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      ignored: ["**/src-tauri/**"],
+      ignored: ["**/src-tauri/**", "**/data/**"],
     },
   },
 });

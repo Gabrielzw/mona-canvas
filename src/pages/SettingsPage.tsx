@@ -14,7 +14,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { toAssetUrl, writeProbeLog } from "@/lib/ipc";
+import { openDataFolder, scheduleWorkspace, toAssetUrl, writeProbeLog } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settings";
 import type { SystemInfo, ThemeMode } from "@/types/system";
@@ -39,6 +39,21 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
 
   const [assetStatus, setAssetStatus] = useState<"idle" | "loaded" | "error">("idle");
   const [logMessage, setLogMessage] = useState<string | null>(null);
+
+  const [storageError, setStorageError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const handleStorage = async (action: "open" | "migrate" | "cancel") => {
+    setBusy(true);
+    setStorageError("");
+    try {
+      if (action === "open") await openDataFolder();
+      else {
+        await scheduleWorkspace(action === "cancel");
+        onRefresh();
+      }
+    } catch (err) { setStorageError(String(err)); }
+    finally { setBusy(false); }
+  };
 
   const probeUrl = systemInfo ? toAssetUrl(systemInfo.assetProbePath) : "";
 
@@ -143,7 +158,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
                   variant={systemInfo.dataPaths.isFallback ? "secondary" : "outline"}
                   className="rounded-full font-mono text-[11px]"
                 >
-                  {systemInfo.dataPaths.isFallback ? "回退模式" : "同级优先"}
+                  {systemInfo.dataPaths.isFallback ? "回退模式" : systemInfo.dataPaths.dataRoot !== systemInfo.dataPaths.preferredRoot ? "自定义目录" : "默认目录"}
                 </Badge>
               )}
             </div>
@@ -159,6 +174,24 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
                   <PathRow label="assets/global" value={systemInfo.dataPaths.globalAssetsDir} />
                   <PathRow label="cache" value={systemInfo.dataPaths.cacheDir} />
                   <PathRow label="templates" value={systemInfo.dataPaths.templatesDir} />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => void handleStorage("open")}>
+                    打开数据目录
+                  </Button>
+                  <Button variant="secondary" size="sm" disabled={busy || loading}
+                    onClick={() => void handleStorage(systemInfo.pendingWorkspace ? "cancel" : "migrate")}>
+                    {systemInfo.pendingWorkspace ? "取消迁移" : "迁移工作空间"}
+                  </Button>
+                  <p className="w-full break-all text-xs text-muted-foreground">
+                    {systemInfo.pendingWorkspace
+                      ? `下次启动时复制并切换至 ${systemInfo.pendingWorkspace}，原目录将保留。`
+                      : "选择上级目录，下次启动时将数据复制到新建的 Mona Canvas Data 文件夹。原目录将保留。"}
+                  </p>
+                  {(storageError || systemInfo.dataPaths.migrationError) && (
+                    <p role="alert" className="text-xs text-destructive">{storageError || systemInfo.dataPaths.migrationError}</p>
+                  )}
                 </div>
 
                 {systemInfo.dataPaths.isFallback && systemInfo.dataPaths.fallbackReason && (

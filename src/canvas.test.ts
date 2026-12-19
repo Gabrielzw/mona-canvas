@@ -1,0 +1,185 @@
+import { NodeChangeset } from "@xyflow/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { parseCanvasJson, parseViewportJson, serializeCanvasJson } from "@/lib/canvas-schema";
+import { createNode } from "@/lib/node-factory";
+import { saveProjectCanvas, saveProjectViewport, importProjectMedia, saveAssetThumbnail } from "@/lib/ipc";
+import { flushCanvasWithImports, importMediaIntoNewNodes } from "@/lib/import-media";
+import { queuePoster } from "@/lib/video-thumb";
+import { validateConnection } from "@/lib/ports";
+import { useCanvasStore } from "@/stores/canvas";
+import type { ImportedMedia, MonaNode, ProjectDetail } from "@/types/canvas";
+
+vi.mock("@/lib/ipc", () => ({
+  saveProjectCanvas: vi.fn(), saveProjectViewport: vi.fn(), importProjectMedia: vi.fn(), saveAssetThumbnail: vi.fn(),
+  createProject: vi.fn(), listProjects: vi.fn(), renameProject: vi.fn(), duplicateProject: vi.fn(), deleteProject: vi.fn(),
+}));
+const state = useCanvasStore.getState;
+const pos = { x: 0, y: 0 };
+const text = createNode("text", pos);
+function load(id = "A", nodes = [text]) {
+  state().loadProject({ id, canvasJson: serializeCanvasJson(nodes, []), viewportJson: "{}", schemaVersion: 1 } as ProjectDetail);
+}
+beforeEach(() => {
+  vi.stubGlobal("window", globalThis);
+  vi.useFakeTimers();
+  vi.mocked(saveProjectCanvas).mockResolvedValue("now");
+  load();
+});
+afterEach(() => {
+  state().reset();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("keeps schema and dimensions but drops transient selection and measurement", () => {
+  const raw = serializeCanvasJson([{ ...text, selected: true, measured: { width: 123 }, dragging: true, width: 280 }], []);
+  expect(JSON.parse(raw)).toEqual({ schema_version: 1, nodes: [{ ...text, width: 280 }], edges: [] });
+  expect(() => parseCanvasJson('{"schema_version":2,"nodes":[],"edges":[]}')).toThrow();
+  expect(() => parseCanvasJson("{bad json")).toThrow();
+  expect(parseViewportJson('{"x":1,"y":2,"zoom":0}')).toEqual({ ...pos, zoom: 1 });
+});
+
+it("rejects cycles, wrong types and connections into media sources", () => {
+  const nodes = [text, createNode("text", pos), createNode("text", pos), createNode("imageInput", pos)];
+  const [a,b,c,image] = nodes.map(n => n.id);
+  const edges = [{id:"ab",source:a,target:b},{id:"bc",source:b,target:c}];
+  const connect = (from: string, to: string) => validateConnection(nodes,from,"out",to,"in",edges);
+  expect(connect(c,a).reason).toContain("循环");
+  expect(connect(a,c).valid).toBe(true);
+  expect(connect(image,b).reason).toContain("image → text");
+  expect(connect(b,image).valid).toBe(false);
+});
+
+it("serializes writes, draining changes made while a close/save barrier waits", async () => {
+  let release!: (value: string) => void;
+  vi.mocked(saveProjectCanvas).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  state().updateNodeData(text.id, { text: "old" });
+  const first = state().saveNow();
+  await Promise.resolve();
+  state().updateNodeData(text.id, { text: "latest" });
+  const second = state().saveNow();
+  await Promise.resolve();
+  expect(saveProjectCanvas).toHaveBeenCalledTimes(1);
+  release("old");
+  expect(await Promise.all([first, second])).toEqual([true,true]);
+  expect(saveProjectCanvas).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(saveProjectCanvas).mock.calls[1][0].canvasJson).toContain("latest");
+  expect(state().saveStatus).toBe("saved");
+});
+
+it("blocks navigation on failure and retries before leaving", async () => {
+  vi.mocked(saveProjectCanvas).mockRejectedValueOnce(new Error("disk full"));
+  state().updateNodeData(text.id, { text: "draft" });
+  expect(await flushCanvasWithImports()).toBe(false);
+  expect(state().saveStatus).toBe("error");
+  expect(await flushCanvasWithImports()).toBe(true);
+  expect(state().saveStatus).toBe("saved");
+});
+
+it("flushes edits and pending media on close before the autosave timer fires", async () => {
+  let finishImport!: (media: ImportedMedia) => void;
+  vi.mocked(importProjectMedia).mockReturnValueOnce(new Promise(resolve => { finishImport = resolve; }));
+  const importing = importMediaIntoNewNodes("A", ["sample.png"], pos);
+  state().updateNodeData(text.id, { text: "last keystroke" });
+  await vi.advanceTimersByTimeAsync(100);
+  const closing = flushCanvasWithImports();
+  await Promise.resolve();
+  expect(saveProjectCanvas).not.toHaveBeenCalled();
+  finishImport({
+    kind: "image", name: "sample.png", filePath: "sample.png", assetId: "new",
+    thumbPath: null, width: 32, height: 32, sizeBytes: 256,
+  });
+  await importing;
+  expect(await closing).toBe(true);
+  const saved = parseCanvasJson(vi.mocked(saveProjectCanvas).mock.calls[0][0].canvasJson);
+  expect(saved.nodes[0].data.text).toBe("last keystroke");
+  expect(saved.nodes[1].data.assetId).toBe("new");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(saveProjectCanvas).toHaveBeenCalledOnce();
+});
+
+it("does not rewrite the canvas when just browsing", async () => {
+  state().setViewport({ x: 30, y: 40, zoom: 1.5 }, true);
+  await vi.advanceTimersByTimeAsync(810);
+  expect(saveProjectViewport).toHaveBeenCalledOnce();
+  expect(saveProjectCanvas).not.toHaveBeenCalled();
+});
+
+it("preserves Ctrl+C through Ctrl+D and isolates the clipboard on project changes", () => {
+  state().selectAll();
+  state().copySelected();
+  state().addNodes([createNode("note", pos)]);
+  state().duplicateSelected();
+  state().pasteClipboard();
+  expect(state().nodes.map(n => n.type)).toEqual(["text", "note", "note", "text"]);
+  load("B");
+  state().pasteClipboard();
+  expect(state().nodes).toHaveLength(1);
+});
+
+it("commits one step per group drag or resize, including top-left changes", () => {
+  const group = createNode("group", pos);
+  load("A", [group, text]);
+  state().onNodeDragStart(group.id);
+  for (const x of [10, 20]) state().onNodesChange(new NodeChangeset<MonaNode>([
+    { type: "position", id: group.id, position: { x, y: 0 }, dragging: true },
+  ]));
+  expect(state().past).toHaveLength(0);
+  state().onNodeDragStop();
+  expect(state().nodes[1].position.x).toBe(20);
+  state().onNodeResizeStart(group.id);
+  state().onNodesChange(new NodeChangeset<MonaNode>([
+    { type: "position", id: group.id, position: pos },
+    { type: "dimensions", id: group.id, dimensions: {width:540,height:320}, resizing:true, setAttributes:true },
+  ]));
+  state().onNodeResizeEnd(group.id);
+  expect(state().past).toHaveLength(2);
+  state().undo();
+  expect(state().nodes[0].position.x).toBe(20);
+  state().undo();
+  expect(state().nodes[1].position.x).toBe(0);
+});
+
+it("persists keyboard movement without pushing stale blur history after undo", () => {
+  state().onNodesChange(new NodeChangeset<MonaNode>([{type:"position",id:text.id,position:{x:1,y:0},dragging:false}]));
+  expect(state().saveStatus).toBe("dirty");
+  state().beginNodeEdit(text.id);
+  state().undo();
+  state().commitNodeEdit(text.id);
+  expect(state().nodes[0].position.x).toBe(0);
+  expect(state().past).toHaveLength(0);
+});
+
+it("ignores late imports after another project has opened", async () => {
+  vi.mocked(importProjectMedia).mockResolvedValue({ kind: "image", name: "a.png" } as ImportedMedia);
+  const importing = importMediaIntoNewNodes("A", ["a.png"], pos);
+  load("B");
+  await importing;
+  expect(state().nodes).toHaveLength(1);
+});
+
+it("captures a short clip without a seek and writes one binary poster for shared nodes", async () => {
+  const video = {
+    duration: 0.1, readyState: 2, videoWidth: 160, videoHeight: 90,
+    pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(),
+    onloadedmetadata: () => {}, onloadeddata: () => {},
+  };
+  const bytes = new Uint8Array([255, 216, 255, 217]);
+  const canvas = {
+    getContext: () => ({ drawImage: vi.fn() }),
+    toBlob: (callback: (blob: Blob) => void) => callback(new Blob([bytes])),
+  };
+  vi.stubGlobal("document", { createElement: (tag: string) => tag === "video" ? video : canvas });
+  vi.mocked(saveAssetThumbnail).mockResolvedValue("poster.jpg");
+  const first = queuePoster("A", "clip", "clip.mp4", () => false);
+  const copy = queuePoster("A", "clip", "clip.mp4", () => true);
+  await Promise.resolve();
+  video.onloadedmetadata();
+  video.onloadeddata();
+  const poster = { durationSec: 0.1, width: 160, height: 90, thumbPath: "poster.jpg" };
+  expect(await Promise.all([first, copy])).toEqual([poster, poster]);
+  expect(saveAssetThumbnail).toHaveBeenCalledOnce();
+  expect(saveAssetThumbnail).toHaveBeenCalledWith("A", "clip", bytes);
+  expect(video.removeAttribute).toHaveBeenCalledWith("src");
+});

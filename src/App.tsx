@@ -1,15 +1,18 @@
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
-import { useCallback, useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { TopBar } from "@/components/common/TopBar";
 import { getProject, getSystemInfo, isDesktopRuntime } from "@/lib/ipc";
 import { TRANSITION_PANEL } from "@/lib/motion";
-import { CanvasPage } from "@/pages/CanvasPage";
+import { flushCanvasWithImports } from "@/lib/import-media";
 import { HomePage } from "@/pages/HomePage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { useCanvasStore } from "@/stores/canvas";
 import { useProjectStore } from "@/stores/project";
 import { useSettingsStore } from "@/stores/settings";
 import type { AppView, SystemInfo } from "@/types/system";
+
+const CanvasPage = lazy(async () => ({ default: (await import("@/pages/CanvasPage")).CanvasPage }));
 
 export function App() {
   const activeView = useSettingsStore((s) => s.activeView);
@@ -27,6 +30,8 @@ export function App() {
 
   const [loadingProject, setLoadingProject] = useState(false);
   const [projectLoadError, setProjectLoadError] = useState<string | null>(null);
+  const projectRequestRef = useRef(0);
+  const closingRef = useRef(false);
 
   const isDesktop = isDesktopRuntime();
 
@@ -64,26 +69,63 @@ export function App() {
   }, [activeProjectId]);
 
   const flushCanvasIfDirty = useCallback(async () => {
-    const canvas = useCanvasStore.getState();
-    if (canvas.projectId && canvas.saveStatus === "dirty") {
-      await canvas.saveNow();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const ok = await flushCanvasWithImports();
+    if (!ok) {
+      setActiveView("canvas");
+      setProjectLoadError(null);
     }
-  }, []);
+    return ok;
+  }, [setActiveView]);
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      const canvas = useCanvasStore.getState();
+      if (canvas.projectId && canvas.saveStatus !== "saved") {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+      void canvas.saveNow();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    let disposed = false;
+    const listener = isDesktop && getCurrentWindow().onCloseRequested(async (event) => {
+      if (disposed || closingRef.current) {
+        event.preventDefault();
+        return;
+      }
+      closingRef.current = true;
+      try {
+        if (await flushCanvasIfDirty()) return; // Tauri destroys the window on success.
+      } catch (err) {
+        useCanvasStore.getState().showToast(String(err));
+      }
+      event.preventDefault();
+      closingRef.current = false;
+    });
+    return () => {
+      disposed = true;
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      if (listener) void listener.then((unlisten) => unlisten());
+    };
+  }, [flushCanvasIfDirty, isDesktop]);
 
   const handleOpenProject = useCallback(
     async (id: string) => {
-      await flushCanvasIfDirty();
+      const requestId = ++projectRequestRef.current;
+      if (!(await flushCanvasIfDirty()) || requestId !== projectRequestRef.current) return;
       setActiveView("canvas");
       setLoadingProject(true);
       setProjectLoadError(null);
       try {
         const detail = await getProject(id);
-        setActiveProject(detail.id, detail.name);
+        if (requestId !== projectRequestRef.current) return;
         useCanvasStore.getState().loadProject(detail);
+        setActiveProject(detail.id, detail.name);
       } catch (err) {
-        setProjectLoadError(String(err));
+        if (requestId === projectRequestRef.current) setProjectLoadError(String(err));
       } finally {
-        setLoadingProject(false);
+        if (requestId === projectRequestRef.current) setLoadingProject(false);
       }
     },
     [flushCanvasIfDirty, setActiveProject, setActiveView],
@@ -105,9 +147,12 @@ export function App() {
 
   const handleSwitchView = useCallback(
     async (view: AppView) => {
-      if (activeView === "canvas" && view !== "canvas") {
-        await flushCanvasIfDirty();
-      }
+      if (view === activeView) return;
+      const requestId = ++projectRequestRef.current;
+      if (activeView === "canvas" && !(await flushCanvasIfDirty())) return;
+      if (requestId !== projectRequestRef.current) return;
+      setLoadingProject(false);
+      setProjectLoadError(null);
       setActiveView(view);
       if (view === "projects") {
         void fetchProjects();
@@ -137,11 +182,13 @@ export function App() {
                 />
               )}
               {activeView === "canvas" && (
-                <CanvasPage
-                  loadingProject={loadingProject}
-                  loadError={projectLoadError}
-                  onQuickCreateProject={() => void handleQuickCreateProject()}
-                />
+                <Suspense fallback={null}>
+                  <CanvasPage
+                    loadingProject={loadingProject}
+                    loadError={projectLoadError}
+                    onQuickCreateProject={() => void handleQuickCreateProject()}
+                  />
+                </Suspense>
               )}
               {activeView === "settings" && (
                 <SettingsPage

@@ -3,7 +3,7 @@ use crate::db::DbStatus;
 use crate::AppState;
 use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 
 const ASSET_PROBE_FILENAME: &str = "asset-probe.svg";
@@ -30,9 +30,10 @@ pub struct SystemInfo {
     pub log_file: String,
     pub asset_probe_path: String,
     pub db: DbStatus,
+    pub pending_workspace: Option<PathBuf>,
 }
 
-pub fn ensure_probe_file(cache_dir: &PathBuf) -> AppResult<PathBuf> {
+pub fn ensure_probe_file(cache_dir: &Path) -> AppResult<PathBuf> {
     let path = cache_dir.join(ASSET_PROBE_FILENAME);
     if !path.exists() {
         fs::write(&path, ASSET_PROBE_SVG)?;
@@ -56,6 +57,7 @@ pub fn get_system_info(app: AppHandle, state: State<'_, AppState>) -> AppResult<
         log_file: log_file.to_string_lossy().into_owned(),
         asset_probe_path: probe_path.to_string_lossy().into_owned(),
         db,
+        pending_workspace: crate::workspace::pending(&state.data_paths.bootstrap_root)?,
     })
 }
 
@@ -65,7 +67,10 @@ pub fn get_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
 }
 
 #[tauri::command]
-pub fn update_settings(state: State<'_, AppState>, settings: AppSettings) -> AppResult<AppSettings> {
+pub fn update_settings(
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> AppResult<AppSettings> {
     state.db.save_settings(&settings)?;
     log::info!("Updated app settings: theme={}", settings.theme.as_str());
     Ok(settings)
@@ -80,4 +85,33 @@ pub fn write_probe_log(message: String) -> AppResult<()> {
         log::info!("Frontend diagnostic probe: {sanitized}");
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn open_data_folder(state: State<'_, AppState>) -> AppResult<()> {
+    let path = &state.data_paths.data_root;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .map_err(|e| crate::config::AppError::Internal(format!("无法打开数据目录: {e}")))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        Err(crate::config::AppError::Internal(
+            "仅支持在 Windows 上打开资源管理器".into(),
+        ))
+    }
+}
+
+#[tauri::command]
+pub fn schedule_workspace(
+    state: State<'_, AppState>,
+    parent: Option<PathBuf>,
+) -> AppResult<Option<PathBuf>> {
+    let paths = &state.data_paths;
+    crate::workspace::schedule(&paths.bootstrap_root, &paths.data_root, parent)
 }

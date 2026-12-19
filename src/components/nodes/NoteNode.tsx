@@ -12,6 +12,8 @@ export const NoteNode = memo(function NoteNode({ id, data, selected }: NoteProps
   const updateNodeData = useCanvasStore((s) => s.updateNodeData);
   const commitNodeEdit = useCanvasStore((s) => s.commitNodeEdit);
   const deleteNodeById = useCanvasStore((s) => s.deleteNodeById);
+  const onNodeResizeStart = useCanvasStore((s) => s.onNodeResizeStart);
+  const onNodeResizeEnd = useCanvasStore((s) => s.onNodeResizeEnd);
 
   return (
     <div
@@ -25,15 +27,25 @@ export const NoteNode = memo(function NoteNode({ id, data, selected }: NoteProps
         "group flex h-full min-h-[120px] w-full flex-col rounded-2xl border p-3",
       )}
     >
-      <NodeResizer isVisible={Boolean(selected)} minWidth={180} minHeight={120} />
+      <NodeResizer
+        isVisible={Boolean(selected)}
+        minWidth={180}
+        minHeight={120}
+        onResizeStart={() => onNodeResizeStart(id)}
+        onResizeEnd={() => onNodeResizeEnd(id)}
+      />
       <div className="mb-1.5 flex items-center gap-1.5">
         <StickyNote className="size-3 shrink-0 opacity-75" />
         <input
           type="text"
-          value={data.title || "便签"}
+          value={data.title ?? ""}
+          placeholder="便签"
           onFocus={() => beginNodeEdit(id)}
           onChange={(e) => updateNodeData(id, { title: e.target.value })}
-          onBlur={() => commitNodeEdit(id)}
+          onBlur={(e) => {
+            if (e.currentTarget.value.trim() === "") updateNodeData(id, { title: "便签" });
+            commitNodeEdit(id);
+          }}
           aria-label="便签标题"
           className="nodrag min-w-0 flex-1 bg-transparent text-[11px] font-semibold outline-none"
         />
@@ -42,7 +54,7 @@ export const NoteNode = memo(function NoteNode({ id, data, selected }: NoteProps
           onClick={() => deleteNodeById(id)}
           title="删除便签"
           aria-label="删除便签"
-          className="nodrag flex size-5 items-center justify-center rounded-full opacity-0 transition-opacity hover:bg-black/10 group-hover:opacity-100"
+          className="nodrag flex size-5 items-center justify-center rounded-full opacity-0 transition-opacity hover:bg-accent group-hover:opacity-100"
         >
           <Trash2 className="size-3" />
         </button>

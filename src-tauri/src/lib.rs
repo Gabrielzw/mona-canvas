@@ -5,18 +5,21 @@ pub mod engine;
 pub mod media;
 pub mod providers;
 pub mod security;
+mod workspace;
 
 use crate::commands::projects::{
     create_project, delete_project, duplicate_project, get_project, import_project_media,
     list_projects, open_project_folder, rename_project, save_asset_thumbnail, save_project_canvas,
+    save_project_viewport,
 };
 use crate::commands::system::{
-    ensure_probe_file, get_settings, get_system_info, update_settings, write_probe_log,
+    ensure_probe_file, get_settings, get_system_info, open_data_folder, schedule_workspace,
+    update_settings, write_probe_log,
 };
 use crate::config::{resolve_data_paths, DataPaths};
 use crate::db::Database;
 use tauri::Manager;
-use tauri_plugin_log::{Target, TargetKind};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 pub struct AppState {
     pub data_paths: DataPaths,
@@ -30,6 +33,8 @@ pub fn run() {
 
     let log_plugin = tauri_plugin_log::Builder::new()
         .level(log::LevelFilter::Info)
+        .rotation_strategy(RotationStrategy::KeepSome(5))
+        .max_file_size(10 * 1024 * 1024)
         .targets([
             Target::new(TargetKind::Stdout),
             Target::new(TargetKind::Folder {
@@ -77,6 +82,8 @@ pub fn run() {
             get_settings,
             update_settings,
             write_probe_log,
+            open_data_folder,
+            schedule_workspace,
             list_projects,
             get_project,
             create_project,
@@ -84,6 +91,7 @@ pub fn run() {
             duplicate_project,
             delete_project,
             save_project_canvas,
+            save_project_viewport,
             import_project_media,
             save_asset_thumbnail,
             open_project_folder

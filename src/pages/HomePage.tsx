@@ -58,6 +58,7 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
   const [newName, setNewName] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -105,20 +106,28 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
 
   const handleDuplicate = async (id: string) => {
     setActionError(null);
+    if (busyProjectId) return;
+    setBusyProjectId(id);
     try {
       await duplicateProject(id);
     } catch (err) {
       setActionError(String(err));
+    } finally {
+      setBusyProjectId(null);
     }
   };
 
   const handleDelete = async (id: string) => {
     setActionError(null);
+    if (busyProjectId) return;
+    setBusyProjectId(id);
     try {
       await deleteProject(id);
       setConfirmDeleteId(null);
     } catch (err) {
       setActionError(String(err));
+    } finally {
+      setBusyProjectId(null);
     }
   };
 
@@ -306,6 +315,7 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
                 isRenaming={renamingId === project.id}
                 renameDraft={renameDraft}
                 isConfirmingDelete={confirmDeleteId === project.id}
+                busy={busyProjectId !== null}
                 onOpen={() => onOpenProject(project.id)}
                 onStartRename={() => {
                   setRenamingId(project.id);
@@ -335,6 +345,7 @@ interface ProjectCardProps {
   isRenaming: boolean;
   renameDraft: string;
   isConfirmingDelete: boolean;
+  busy: boolean;
   onOpen: () => void;
   onStartRename: () => void;
   onRenameChange: (val: string) => void;
@@ -353,6 +364,7 @@ function ProjectCard({
   isRenaming,
   renameDraft,
   isConfirmingDelete,
+  busy,
   onOpen,
   onStartRename,
   onRenameChange,
@@ -365,6 +377,7 @@ function ProjectCard({
   onConfirmDelete,
 }: ProjectCardProps) {
   const coverUrl = toAssetUrl(project.coverPath);
+  const [brokenCover, setBrokenCover] = useState("");
 
   return (
     <div
@@ -377,15 +390,17 @@ function ProjectCard({
       {/* Cover */}
       <button
         type="button"
+        disabled={busy}
         onClick={onOpen}
         className="canvas-dot-grid relative aspect-video w-full overflow-hidden border-b border-border text-left"
       >
-        {coverUrl ? (
+        {coverUrl && coverUrl !== brokenCover ? (
           <img
             src={coverUrl}
             alt={project.name}
             loading="lazy"
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            onError={() => setBrokenCover(coverUrl)}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-muted-foreground/45">
@@ -394,12 +409,12 @@ function ProjectCard({
         )}
         <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
           {isActive && (
-            <span className="rounded-full border border-white/15 bg-black/75 px-2 py-0.5 font-mono text-[10px] text-zinc-100">
+            <span className="rounded-full border border-media-foreground/15 bg-media/75 px-2 py-0.5 font-mono text-[10px] text-media-foreground">
               当前打开
             </span>
           )}
         </div>
-        <div className="absolute right-2.5 bottom-2.5 rounded-full border border-white/15 bg-black/70 px-2 py-0.5 font-mono text-[10px] tabular-nums text-zinc-100">
+        <div className="absolute right-2.5 bottom-2.5 rounded-full border border-media-foreground/15 bg-media/70 px-2 py-0.5 font-mono text-[10px] tabular-nums text-media-foreground">
           {project.nodeCount} 节点 · {project.edgeCount} 连线
         </div>
       </button>
@@ -441,6 +456,7 @@ function ProjectCard({
           ) : (
             <button
               type="button"
+              disabled={busy}
               onClick={onOpen}
               className="block w-full truncate text-left font-display text-sm font-semibold text-foreground hover:underline"
               title={project.name}
@@ -460,7 +476,8 @@ function ProjectCard({
               <button
                 type="button"
                 onClick={onConfirmDelete}
-                className="rounded-full bg-destructive px-2.5 py-0.5 text-[11px] font-medium text-white"
+                disabled={busy}
+                className="rounded-full bg-destructive px-2.5 py-0.5 text-[11px] font-medium text-destructive-foreground"
               >
                 删除
               </button>
@@ -479,6 +496,7 @@ function ProjectCard({
               variant="secondary"
               size="xs"
               className="rounded-full px-3 text-[11px]"
+              disabled={busy}
               onClick={onOpen}
             >
               打开画布
@@ -487,13 +505,13 @@ function ProjectCard({
               <CardIconBtn title="重命名" onClick={onStartRename}>
                 <Pencil className="size-3.5" />
               </CardIconBtn>
-              <CardIconBtn title="复制项目" onClick={onDuplicate}>
+              <CardIconBtn title="复制项目" onClick={onDuplicate} disabled={busy}>
                 <Copy className="size-3.5" />
               </CardIconBtn>
               <CardIconBtn title="在资源管理器中打开" onClick={onOpenFolder}>
                 <FolderOpen className="size-3.5" />
               </CardIconBtn>
-              <CardIconBtn title="删除项目" danger onClick={onRequestDelete}>
+              <CardIconBtn title="删除项目" danger onClick={onRequestDelete} disabled={busy}>
                 <Trash2 className="size-3.5" />
               </CardIconBtn>
             </div>
@@ -508,23 +526,26 @@ function CardIconBtn({
   title,
   danger,
   onClick,
+  disabled = false,
   children,
 }: {
   title: string;
   danger?: boolean;
   onClick: () => void;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       title={title}
       aria-label={title}
       className={
         danger
-          ? "flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-          : "flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          ? "flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+          : "flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
       }
     >
       {children}

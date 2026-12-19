@@ -3,6 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (() => {
+        try {
+          const cached = localStorage.getItem("mona-canvas:theme");
+          const mode = cached === "light" || cached === "dark" || cached === "system" ? cached : "dark";
+          const resolved = mode === "system"
+            ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+            : mode;
+          document.documentElement.className = resolved;
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.style.colorScheme = resolved;
+        } catch {
+          document.documentElement.className = "dark";
+        }
+      })();
+    </script>
     <title>Mona Canvas</title>
   </head>
   <body>

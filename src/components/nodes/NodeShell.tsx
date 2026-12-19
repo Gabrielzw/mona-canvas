@@ -9,6 +9,7 @@ import type { MonaNodeType, PortDef } from "@/types/canvas";
 interface NodeShellProps {
   id: string;
   title: string;
+  defaultTitle?: string;
   icon: ReactNode;
   selected?: boolean;
   inputs?: PortDef[];
@@ -44,6 +45,7 @@ function getCompatibleQuickTargets(port: PortDef) {
 export function NodeShell({
   id,
   title,
+  defaultTitle,
   icon,
   selected,
   inputs = [],
@@ -72,6 +74,15 @@ export function NodeShell({
     };
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [quickMenuPort]);
+
+  useEffect(() => {
+    if (!quickMenuPort) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setQuickMenuPort(null);
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
   }, [quickMenuPort]);
 
   // Close quick menu when starting a connection drag.
@@ -192,9 +203,15 @@ export function NodeShell({
         <input
           type="text"
           value={title}
+          placeholder={defaultTitle}
           onFocus={() => beginNodeEdit(id)}
           onChange={(e) => updateNodeData(id, { title: e.target.value })}
-          onBlur={() => commitNodeEdit(id)}
+          onBlur={(e) => {
+            if (defaultTitle && e.currentTarget.value.trim() === "") {
+              updateNodeData(id, { title: defaultTitle });
+            }
+            commitNodeEdit(id);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.currentTarget.blur();
@@ -233,6 +250,7 @@ export function NodeShell({
       {quickMenuPort && (
         <div
           ref={menuRef}
+          data-quick-menu="true"
           onMouseDown={(e) => e.stopPropagation()}
           style={{ boxShadow: "var(--shadow-float)" }}
           className={cn(

@@ -5,6 +5,8 @@ import { NodeShell } from "@/components/nodes/NodeShell";
 import { importMediaIntoExistingNode } from "@/lib/import-media";
 import { pickMediaFiles, toAssetUrl } from "@/lib/ipc";
 import { formatBytes, formatDuration, NODE_PORTS } from "@/lib/ports";
+import { queuePoster } from "@/lib/video-thumb";
+import { requestVideoPlayback, stopVideoPlayback, useVideoPlayback } from "@/lib/video-playback";
 import { useCanvasStore } from "@/stores/canvas";
 import type { MonaNode } from "@/types/canvas";
 
@@ -15,24 +17,42 @@ const VIDEO_OUTPUTS = NODE_PORTS.videoInput.filter((p) => p.direction === "outpu
 
 export const VideoInputNode = memo(function VideoInputNode({ id, data, selected }: VideoProps) {
   const projectId = useCanvasStore((s) => s.projectId);
-  const [playing, setPlaying] = useState(false);
+  const showToast = useCanvasStore((s) => s.showToast);
+  const playing = useVideoPlayback(id);
   const [importing, setImporting] = useState(false);
-
-  // Unmount <video> when node is deselected to avoid keeping idle decoders alive in WebView2.
-  useEffect(() => {
-    if (!selected && playing) {
-      setPlaying(false);
-    }
-  }, [selected, playing]);
-
+  const [thumbError, setThumbError] = useState(false);
+  const [brokenPoster, setBrokenPoster] = useState("");
   const hasVideo = Boolean(data.filePath);
   const videoUrl = toAssetUrl(data.filePath);
   const thumbUrl = toAssetUrl(data.thumbPath);
 
+  useEffect(() => () => stopVideoPlayback(id), [id, projectId, data.assetId]);
+  useEffect(() => {
+    const assetId = data.assetId;
+    if (!projectId || !videoUrl || thumbUrl || !assetId) return;
+    let cancelled = false;
+    const current = () => {
+      const store = useCanvasStore.getState();
+      return !cancelled && store.projectId === projectId && store.nodes.some((node) =>
+        node.id === id && node.type === "videoInput" && node.data.assetId === assetId);
+    };
+    setThumbError(false);
+    void queuePoster(projectId, assetId, videoUrl, current).then((poster) => {
+      if (!current()) return;
+      if (!poster) return setThumbError(true);
+      useCanvasStore.getState().updateNodeData(id, poster);
+    });
+    return () => { cancelled = true; };
+  }, [data.assetId, videoUrl, thumbUrl, id, projectId]);
+
+  useEffect(() => {
+    if (!selected) stopVideoPlayback(id);
+  }, [selected, id]);
+
   const handlePick = async () => {
     if (!projectId || importing) return;
     setImporting(true);
-    setPlaying(false);
+    stopVideoPlayback(id);
     try {
       const files = await pickMediaFiles("video", false);
       if (files[0]) {
@@ -46,7 +66,8 @@ export const VideoInputNode = memo(function VideoInputNode({ id, data, selected 
   return (
     <NodeShell
       id={id}
-      title={data.title || "视频输入"}
+      title={data.title ?? ""}
+      defaultTitle="视频输入"
       icon={<Film className="size-3" />}
       selected={selected}
       inputs={VIDEO_INPUTS}
@@ -54,7 +75,7 @@ export const VideoInputNode = memo(function VideoInputNode({ id, data, selected 
       badge="video"
     >
       {hasVideo && videoUrl ? (
-        <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-border bg-black">
+        <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-border bg-media">
           {playing ? (
             <>
               <video
@@ -64,12 +85,16 @@ export const VideoInputNode = memo(function VideoInputNode({ id, data, selected 
                 loop
                 playsInline
                 className="nodrag h-full w-full object-contain"
+                onError={() => {
+                  stopVideoPlayback(id);
+                  showToast("该视频格式无法在 WebView2 中解码");
+                }}
               />
               <button
                 type="button"
-                onClick={() => setPlaying(false)}
+                onClick={() => stopVideoPlayback(id)}
                 title="停止并返回封面"
-                className="nodrag absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/75 px-2 py-0.5 text-[10px] text-zinc-100 hover:bg-black"
+                className="nodrag absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full border border-media-foreground/20 bg-media/75 px-2 py-0.5 text-[10px] text-media-foreground hover:bg-media"
               >
                 <Square className="size-2.5 fill-current" />
                 封面
@@ -77,27 +102,30 @@ export const VideoInputNode = memo(function VideoInputNode({ id, data, selected 
             </>
           ) : (
             <>
-              {thumbUrl ? (
+              {thumbUrl && brokenPoster !== thumbUrl ? (
                 <img
                   src={thumbUrl}
+                  onError={() => setBrokenPoster(thumbUrl)}
                   alt={data.fileName || data.title}
                   draggable={false}
                   loading="lazy"
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-zinc-400">
+                <div className="flex h-full w-full flex-col items-center justify-end pb-3 gap-1 text-muted-foreground">
                   <Film className="size-5 opacity-70" />
-                  <span className="font-mono text-[10px] opacity-70">视频封面待生成</span>
+                  <span className="font-mono text-[10px] opacity-70">
+                    {thumbError || thumbUrl || !data.assetId ? "无法加载封面" : "正在生成视频封面"}
+                  </span>
                 </div>
               )}
 
               <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
-                <span className="rounded-full border border-white/15 bg-black/70 px-2 py-0.5 font-mono text-[9.5px] text-zinc-100">
+                <span className="rounded-full border border-media-foreground/15 bg-media/70 px-2 py-0.5 font-mono text-[9.5px] text-media-foreground">
                   封面帧
                 </span>
                 {data.durationSec ? (
-                  <span className="rounded-full border border-white/15 bg-black/70 px-2 py-0.5 font-mono text-[9.5px] tabular-nums text-zinc-100">
+                  <span className="rounded-full border border-media-foreground/15 bg-media/70 px-2 py-0.5 font-mono text-[9.5px] tabular-nums text-media-foreground">
                     {formatDuration(data.durationSec)}
                   </span>
                 ) : null}
@@ -105,10 +133,10 @@ export const VideoInputNode = memo(function VideoInputNode({ id, data, selected 
 
               <button
                 type="button"
-                onClick={() => setPlaying(true)}
+                onClick={() => requestVideoPlayback(id)}
                 title="播放视频"
                 aria-label="播放视频"
-                className="nodrag absolute inset-0 m-auto flex size-9 items-center justify-center rounded-full border border-white/30 bg-black/70 text-white transition-transform hover:scale-105 hover:bg-white hover:text-zinc-950"
+                className="nodrag absolute inset-0 m-auto flex size-9 items-center justify-center rounded-full border border-media-foreground/30 bg-media/70 text-media-foreground transition-transform hover:scale-105 hover:bg-media-foreground hover:text-media"
               >
                 <Play className="ml-0.5 size-4 fill-current" />
               </button>
@@ -117,7 +145,7 @@ export const VideoInputNode = memo(function VideoInputNode({ id, data, selected 
                 type="button"
                 onClick={() => void handlePick()}
                 title="替换视频"
-                className="nodrag absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/70 px-2 py-0.5 text-[10px] text-zinc-100 opacity-0 transition-opacity hover:bg-black/90 group-hover:opacity-100"
+                className="nodrag absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full border border-media-foreground/15 bg-media/70 px-2 py-0.5 text-[10px] text-media-foreground opacity-0 transition-opacity hover:bg-media/90 group-hover:opacity-100"
               >
                 <RefreshCw className="size-2.5" />
                 替换

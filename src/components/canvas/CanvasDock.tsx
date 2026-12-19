@@ -94,8 +94,15 @@ export function CanvasDock() {
         setMenuOpen(false);
       }
     };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onEscape);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onEscape);
+    };
   }, [menuOpen]);
 
   const getViewportCenter = () => {

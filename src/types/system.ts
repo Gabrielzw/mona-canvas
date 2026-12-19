@@ -10,6 +10,7 @@ export interface AppSettings {
 
 export interface DataPaths {
   dataRoot: string;
+  migrationError: string | null;
   preferredRoot: string;
   isFallback: boolean;
   fallbackReason: string | null;
@@ -37,4 +38,5 @@ export interface SystemInfo {
   logFile: string;
   assetProbePath: string;
   db: DbStatus;
+  pendingWorkspace: string | null;
 }

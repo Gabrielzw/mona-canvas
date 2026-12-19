@@ -46,6 +46,30 @@ pub struct NewAssetRecord<'a> {
     pub meta_json: &'a str,
 }
 
+#[derive(Debug, Clone)]
+pub struct AssetRecord {
+    pub id: String,
+    pub scope: String,
+    pub project_id: Option<String>,
+    pub kind: String,
+    pub file_path: String,
+    pub thumb_path: Option<String>,
+    pub name: String,
+    pub tags_json: String,
+    pub meta_json: String,
+    pub created_at: String,
+}
+
+pub struct DuplicatedProject<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub cover_path: Option<&'a str>,
+    pub canvas_json: &'a str,
+    pub viewport_json: &'a str,
+    pub schema_version: i32,
+    pub assets: &'a [AssetRecord],
+}
+
 fn count_graph_elements(canvas_json: &str) -> (usize, usize) {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(canvas_json) else {
         return (0, 0);
@@ -69,7 +93,9 @@ fn normalize_name(raw: &str) -> AppResult<String> {
         return Err(AppError::InvalidConfig("项目名称不能为空".into()));
     }
     if trimmed.chars().count() > 120 {
-        return Err(AppError::InvalidConfig("项目名称不能超过 120 个字符".into()));
+        return Err(AppError::InvalidConfig(
+            "项目名称不能超过 120 个字符".into(),
+        ));
     }
     Ok(trimmed.to_string())
 }
@@ -193,38 +219,53 @@ impl Database {
 
     pub fn insert_duplicated_project(
         &self,
-        new_id: &str,
-        name: &str,
-        cover_path: Option<&str>,
-        canvas_json: &str,
-        viewport_json: &str,
-        schema_version: i32,
+        input: DuplicatedProject<'_>,
     ) -> AppResult<ProjectSummary> {
-        let name = normalize_name(name)?;
+        let name = normalize_name(input.name)?;
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().expect("database mutex poisoned");
-        conn.execute(
+        let mut conn = self.conn.lock().expect("database mutex poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
             "INSERT INTO projects (id, name, cover_path, canvas_json, viewport_json, schema_version, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
-                new_id,
+                input.id,
                 name,
-                cover_path,
-                canvas_json,
-                viewport_json,
-                schema_version,
+                input.cover_path,
+                input.canvas_json,
+                input.viewport_json,
+                input.schema_version,
                 now,
                 now
             ],
         )?;
-        let (node_count, edge_count) = count_graph_elements(canvas_json);
+        for asset in input.assets {
+            tx.execute(
+                "INSERT INTO assets (id, scope, project_id, type, file_path, thumb_path, name, tags_json, meta_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    asset.id,
+                    asset.scope,
+                    asset.project_id,
+                    asset.kind,
+                    asset.file_path,
+                    asset.thumb_path,
+                    asset.name,
+                    asset.tags_json,
+                    asset.meta_json,
+                    asset.created_at,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        let (node_count, edge_count) = count_graph_elements(input.canvas_json);
         Ok(ProjectSummary {
-            id: new_id.to_string(),
+            id: input.id.to_string(),
             name,
-            cover_path: cover_path.map(str::to_string),
+            cover_path: input.cover_path.map(str::to_string),
             node_count,
             edge_count,
-            schema_version,
+            schema_version: input.schema_version,
             created_at: now.clone(),
             updated_at: now,
         })
@@ -261,6 +302,18 @@ impl Database {
         Ok(now)
     }
 
+    pub fn save_project_viewport(&self, id: &str, viewport_json: &str) -> AppResult<()> {
+        let conn = self.conn.lock().expect("database mutex poisoned");
+        let changed = conn.execute(
+            "UPDATE projects SET viewport_json = ?1 WHERE id = ?2",
+            params![viewport_json, id],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(format!("Project '{id}' not found")));
+        }
+        Ok(())
+    }
+
     pub fn insert_asset(&self, record: NewAssetRecord<'_>) -> AppResult<()> {
         let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().expect("database mutex poisoned");
@@ -282,12 +335,58 @@ impl Database {
         Ok(())
     }
 
-    pub fn update_asset_thumb(&self, asset_id: &str, thumb_path: &str) -> AppResult<()> {
+    pub fn list_project_assets(&self, project_id: &str) -> AppResult<Vec<AssetRecord>> {
         let conn = self.conn.lock().expect("database mutex poisoned");
-        conn.execute(
-            "UPDATE assets SET thumb_path = ?1 WHERE id = ?2",
-            params![thumb_path, asset_id],
+        let mut stmt = conn.prepare(
+            "SELECT id, scope, project_id, type, file_path, thumb_path, name, tags_json, meta_json, created_at
+             FROM assets WHERE scope = 'project' AND project_id = ?1",
         )?;
+        let rows = stmt
+            .query_map(params![project_id], |row| {
+                Ok(AssetRecord {
+                    id: row.get(0)?,
+                    scope: row.get(1)?,
+                    project_id: row.get(2)?,
+                    kind: row.get(3)?,
+                    file_path: row.get(4)?,
+                    thumb_path: row.get(5)?,
+                    name: row.get(6)?,
+                    tags_json: row.get(7)?,
+                    meta_json: row.get(8)?,
+                    created_at: row.get(9)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn require_project_video(&self, project_id: &str, asset_id: &str) -> AppResult<()> {
+        let conn = self.conn.lock().expect("database mutex poisoned");
+        let found: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE id=?1 AND scope='project' AND project_id=?2 AND type='video')",
+            params![asset_id, project_id], |row| row.get(0))?;
+        if !found {
+            return Err(AppError::NotFound("当前项目中不存在此视频".into()));
+        }
+        Ok(())
+    }
+
+    pub fn update_asset_thumb(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+        thumb_path: &str,
+    ) -> AppResult<()> {
+        let conn = self.conn.lock().expect("database mutex poisoned");
+        let changed = conn.execute(
+            "UPDATE assets SET thumb_path = ?1 WHERE id = ?2 AND scope = 'project' AND project_id = ?3",
+            params![thumb_path, asset_id, project_id],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(format!(
+                "Asset '{asset_id}' not found in project '{project_id}'"
+            )));
+        }
         Ok(())
     }
 }
@@ -296,12 +395,12 @@ impl Database {
 mod tests {
     use super::*;
     use rusqlite::Connection;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     fn test_db() -> Database {
         let conn = Connection::open_in_memory().unwrap();
         let db = Database {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate().unwrap();
         db
@@ -318,8 +417,14 @@ mod tests {
         assert_eq!(renamed.name, "第01集");
 
         let sample_canvas = r#"{"schema_version":1,"nodes":[{"id":"n1"}],"edges":[{"id":"e1"}]}"#;
-        db.save_project_canvas(&created.id, sample_canvas, r#"{"x":10,"y":20,"zoom":1.2}"#, 1, None)
-            .unwrap();
+        db.save_project_canvas(
+            &created.id,
+            sample_canvas,
+            r#"{"x":10,"y":20,"zoom":1.2}"#,
+            1,
+            None,
+        )
+        .unwrap();
 
         let list = db.list_projects().unwrap();
         assert_eq!(list.len(), 1);

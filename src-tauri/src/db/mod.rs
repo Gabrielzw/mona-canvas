@@ -5,7 +5,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
 
@@ -113,8 +113,9 @@ pub struct DbStatus {
     pub project_count: i64,
 }
 
+#[derive(Clone)]
 pub struct Database {
-    pub(crate) conn: Mutex<Connection>,
+    pub(crate) conn: Arc<Mutex<Connection>>,
 }
 
 impl Database {
@@ -125,7 +126,7 @@ impl Database {
         conn.pragma_update(None, "busy_timeout", 5000)?;
 
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate()?;
         Ok(db)
@@ -182,7 +183,7 @@ impl Database {
 
         let theme = theme_raw
             .as_deref()
-            .and_then(ThemeMode::from_str)
+            .and_then(ThemeMode::parse)
             .unwrap_or_default();
 
         Ok(AppSettings { theme })
@@ -208,7 +209,7 @@ mod tests {
     fn initializes_schema_and_persists_settings() {
         let conn = Connection::open_in_memory().unwrap();
         let db = Database {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate().unwrap();
 
