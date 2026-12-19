@@ -63,10 +63,16 @@ impl Shot {
         info: &VideoInfo,
         dest: &Path,
         portrait: bool,
+        preview: bool,
         cancel: &CancellationToken,
     ) -> AppResult<()> {
         let length = self.length(info)?;
-        let (w, h) = if portrait { (1080, 1920) } else { (1920, 1080) };
+        let (long, short) = if preview { (768, 432) } else { (1920, 1080) };
+        let (w, h) = if portrait {
+            (short, long)
+        } else {
+            (long, short)
+        };
         let mut cmd = command()?;
         cmd.args(["-xerror", "-abort_on", "empty_output_stream"]);
         local_video(&mut cmd);

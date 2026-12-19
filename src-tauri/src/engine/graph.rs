@@ -84,6 +84,8 @@ impl Text {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Batch {
+    #[serde(default)]
+    pub comparison: bool,
     pub id: String,
     pub slot: u8,
     pub count: u8,
@@ -91,6 +93,10 @@ pub struct Batch {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(default)]
+    pub usage_id: Option<String>,
+    #[serde(default)]
+    pub submitted_charge: Option<(f64, String)>,
     #[serde(default)]
     pub retry_of: Option<String>,
     #[serde(default)]
@@ -353,6 +359,8 @@ impl<'a> Planner<'a> {
                 _ => return Err(invalid("抽帧模式无效")),
             };
             return Ok(Job {
+                usage_id: None,
+                submitted_charge: None,
                 retry_of: None,
                 batch: None,
                 frame: Some((video, frame)),
@@ -431,15 +439,45 @@ impl<'a> Planner<'a> {
         if first.is_some() && !references.is_empty() {
             return Err(invalid("多参考与首尾帧不能同时使用"));
         }
-        let duration = node.string("duration").parse().unwrap_or(0);
-        let temperature = node.string("temperature").parse().unwrap_or(-1.);
-        if kind == Kind::Video && !(1..=60).contains(&duration) {
+        let rule = s.rules.get(model);
+        let durations = rule.and_then(|r| r.durations.as_ref());
+        let ratios = rule.and_then(|r| r.ratios.as_ref());
+        let mut duration = node.string("duration").parse().unwrap_or(0);
+        let mut temperature = node.string("temperature").parse().unwrap_or(-1.);
+        let mut size = node.string("size");
+        if kind == Kind::Video {
+            if let Some(allowed) = durations {
+                if allowed.is_empty() {
+                    duration = 0;
+                } else if !allowed.contains(&duration) {
+                    return Err(invalid("当前模型不支持所选时长，请调整视频参数"));
+                }
+            }
+        }
+        if kind != Kind::Llm && first.is_none() {
+            if let Some(allowed) = ratios {
+                if allowed.is_empty() {
+                    size = "";
+                } else if !allowed.iter().any(|s| s == size) {
+                    return Err(invalid("当前模型不支持所选画幅，请调整比例"));
+                }
+            }
+        }
+        if rule.is_some_and(|r| r.no_temperature) {
+            temperature = 0.;
+        }
+        if kind == Kind::Video
+            && !durations.is_some_and(Vec::is_empty)
+            && !(1..=60).contains(&duration)
+        {
             return Err(invalid("时长应为 1–60 秒的整数"));
         }
         if kind == Kind::Llm && !(0.0..=2.0).contains(&temperature) {
             return Err(invalid("温度范围为 0–2"));
         }
         Ok(Job {
+            usage_id: None,
+            submitted_charge: None,
             retry_of: None,
             batch: None,
             frame: None,
@@ -450,7 +488,7 @@ impl<'a> Planner<'a> {
             prompt,
             card_context: String::new(),
             temperature,
-            size: node.string("size").into(),
+            size: size.into(),
             duration,
             reference,
             references,
@@ -472,11 +510,30 @@ pub fn plan(
     plan_scope(raw, &[start.to_owned()], downstream, settings, outputs, &[])
 }
 
+#[cfg(test)]
 pub fn plan_scope(
     raw: &str,
     starts: &[String],
     downstream: bool,
     settings: &Settings,
+    outputs: &[Output],
+    cards: &[Card],
+) -> AppResult<Vec<Plan>> {
+    plan_sites(
+        raw,
+        starts,
+        downstream,
+        std::slice::from_ref(settings),
+        outputs,
+        cards,
+    )
+}
+
+pub fn plan_sites(
+    raw: &str,
+    starts: &[String],
+    downstream: bool,
+    sites: &[Settings],
     outputs: &[Output],
     cards: &[Card],
 ) -> AppResult<Vec<Plan>> {
@@ -529,8 +586,20 @@ pub fn plan_scope(
     let mut plans = Vec::new();
     for node in &graph.nodes {
         if let Some(id) = planner.scheduled.get(node.id.as_str()).cloned() {
+            let site = match node.string("providerId") {
+                "" => "primary",
+                id => id,
+            };
+            let settings = sites
+                .iter()
+                .find(|s| s.id == site)
+                .ok_or_else(|| AppError::Ai("服务商不存在，请重新选择".into()))?;
             let mut job = planner.job(node, node.kind().unwrap(), settings)?;
             job.bind_cards(node, cards)?;
+            job.settings.models.clear();
+            job.settings.chat_models.clear();
+            job.settings.favorites.clear();
+            job.settings.rules.retain(|id, _| id == &job.model);
             let count = if node.ty == "image" && !node.data["count"].is_null() {
                 node.data["count"].as_u64().unwrap_or(0)
             } else {
@@ -553,6 +622,7 @@ pub fn plan_scope(
             if count > 1 {
                 for slot in 0..count as u8 {
                     job.batch = Some(Batch {
+                        comparison: false,
                         id: id.clone(),
                         slot,
                         count: count as u8,

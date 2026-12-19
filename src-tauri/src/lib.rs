@@ -14,6 +14,7 @@ use crate::commands::projects::{
     list_projects, open_project_folder, rename_project, save_asset_thumbnail, save_project_canvas,
     save_project_viewport,
 };
+use crate::commands::storage::*;
 use crate::commands::storyboard::*;
 use crate::commands::system::{
     ensure_probe_file, get_settings, get_system_info, open_data_folder, schedule_workspace,
@@ -22,6 +23,8 @@ use crate::commands::system::{
 use crate::commands::templates::*;
 use crate::commands::updater::*;
 use crate::config::{resolve_data_paths, DataPaths};
+use crate::db::snapshots::*;
+use crate::db::usage::*;
 use crate::db::Database;
 use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
@@ -92,6 +95,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_provider,
+            list_providers,
+            compare_models,
+            usage_report,
+            save_snapshot,
+            list_snapshots,
+            restore_snapshot,
+            delete_snapshot,
+            release_preview,
             save_provider,
             test_provider,
             run_node,
@@ -116,6 +127,9 @@ pub fn run() {
             cancel_update_download,
             install_update,
             temporary_cache,
+            storage_report,
+            review_original,
+            rebuild_thumbnail,
             video_duration,
             export_storyboard,
             cancel_export,

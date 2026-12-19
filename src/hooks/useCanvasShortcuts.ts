@@ -2,6 +2,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useEffect, useRef } from "react";
 import { useCanvasStore, type InteractionMode } from "@/stores/canvas";
 import { runNode } from "@/stores/tasks";
+import { usePreferences } from "@/stores/preview";
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -35,7 +36,7 @@ export function useCanvasShortcuts() {
         return;
       }
 
-      if (mod && key === "enter" && !e.isComposing && !e.repeat) {
+      if (mod && key === "enter" && !e.isComposing && !e.repeat && usePreferences.getState().generateShortcut) {
         e.preventDefault();
         const store = useCanvasStore.getState();
         const focused = e.target instanceof Element ? e.target.closest(".react-flow__node")?.getAttribute("data-id") : null;
@@ -89,6 +90,7 @@ export function useCanvasShortcuts() {
         store.deleteSelected();
         return;
       }
+      if (!usePreferences.getState().toolShortcuts) return;
       if (!mod && !e.altKey && key === "v") {
         store.setInteractionMode("select");
         return;

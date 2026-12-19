@@ -24,6 +24,7 @@ pub struct Task {
     pub created_at: String,
     pub finished_at: Option<String>,
     pub model: String,
+    pub provider_id: String,
     pub title: String,
     pub kind: String,
     #[serde(skip)]
@@ -34,7 +35,7 @@ pub struct Task {
 const SELECT: &str =
     "SELECT id,project_id,node_id,status,progress,error_msg,created_at,finished_at,model,
     json_extract(input_json,'$.title'), task_type,external_task_id,
-    json_extract(input_json,'$.batch'),json_extract(input_json,'$.retry_of') FROM tasks";
+    json_extract(input_json,'$.batch'),json_extract(input_json,'$.retry_of'),COALESCE(json_extract(input_json,'$.settings.id'),'primary') FROM tasks";
 fn task(row: &Row) -> rusqlite::Result<Task> {
     let external: Option<String> = row.get(11)?;
     Ok(Task {
@@ -51,6 +52,7 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
         created_at: row.get(6)?,
         finished_at: row.get(7)?,
         model: row.get(8)?,
+        provider_id: row.get(14)?,
         title: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
         kind: row.get(10)?,
         resumable: external.is_some(),
@@ -193,7 +195,6 @@ impl Database {
         if ids.is_empty() || replacements.len() != ids.len() {
             return Err(AppError::Ai("请选择要重试的失败任务".into()));
         }
-        let current = self.provider()?.settings;
         let mut plans = Vec::new();
         for id in ids {
             let task = self.task(id)?;
@@ -201,7 +202,10 @@ impl Database {
                 return Err(AppError::Ai("只能重试当前项目的失败项".into()));
             }
             let mut job = self.job(id)?;
+            job.usage_id = None;
+            job.submitted_charge = None;
             if job.frame.is_none() {
+                let current = self.site(&job.settings.id)?.settings;
                 if job.url() != current.url(job.kind == Kind::Llm) {
                     return Err(AppError::Ai(
                         "服务地址已更改，请切回原站点或在画布上重新运行".into(),
@@ -234,6 +238,12 @@ impl Database {
             return Err(AppError::Ai("仅可重试失败或已取消的任务".into()));
         }
         let mut job = self.job(id)?;
+        job.usage_id = if query_original {
+            Some(job.usage_id.unwrap_or_else(|| id.to_owned()))
+        } else {
+            job.submitted_charge = None;
+            None
+        };
         job.retry_of = Some(id.into());
         if query_original && t.external.is_none() {
             return Err(AppError::Ai("没有可查询的原任务编号".into()));
@@ -241,7 +251,7 @@ impl Database {
         if !matches!(self.readiness(&job)?, Readiness::Ready) {
             return Err(AppError::Ai("请从失败的上游节点重新运行下游".into()));
         }
-        let current = self.provider()?.settings;
+        let current = self.site(&job.settings.id)?.settings;
         if job.frame.is_none() && current.url(job.kind == Kind::Llm) != job.url() {
             return Err(AppError::Ai(
                 "服务地址已更改，请切回原站点重试，或在画布上重新运行".into(),
@@ -296,6 +306,21 @@ impl Database {
           WHERE finished_at IS NULL AND status!='pending' AND external_task_id IS NULL",
             [Utc::now().to_rfc3339()],
         )?;
+        Ok(())
+    }
+
+    pub fn submitted(
+        &self,
+        id: &str,
+        remote: &str,
+        charge: Option<(f64, String)>,
+    ) -> AppResult<()> {
+        let changed=self.conn.lock().unwrap().execute("UPDATE tasks SET status='polling',external_task_id=?2,
+          input_json=json_set(input_json,'$.submitted_charge',json(?3)) WHERE id=?1 AND finished_at IS NULL",
+          params![id,remote,serde_json::to_string(&charge)?])?;
+        if changed == 0 {
+            return Err(AppError::Ai("任务已停止".into()));
+        }
         Ok(())
     }
 
@@ -365,8 +390,8 @@ impl Database {
             "文生视频"
         };
         let snapshot = serde_json::json!({
-            "model":job.model, "template":template, "temperature":job.temperature,
-            "duration":job.duration, "size":job.size, "count":job.batch.as_ref().map_or(1,|b|b.count),
+            "model":job.model,"providerId":job.settings.id,"providerName":job.settings.name, "template":template, "temperature":job.temperature,
+            "duration":job.duration, "size":job.size, "count":job.batch.as_ref().filter(|b|!b.comparison).map_or(1,|b|b.count),
             "videoMode":(job.kind==Kind::Video).then_some(mode),
             "frame":job.frame.as_ref().map(|(_,mode)|mode)
         });

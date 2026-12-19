@@ -35,12 +35,13 @@ export function cloneGraphSnapshot(nodes: MonaNode[], edges: MonaEdge[]): {
   };
 }
 
-export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"], bookmarks?: CanvasDocument["bookmarks"], storyPlan?: CanvasDocument["storyPlan"]): string {
+export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"], bookmarks?: CanvasDocument["bookmarks"], storyPlan?: CanvasDocument["storyPlan"],cover?:CanvasDocument["cover"]): string {
   const doc: CanvasDocument = {
     schema_version: CURRENT_CANVAS_SCHEMA_VERSION,
     nodes: nodes.map(stripNodeEphemeral),
     edges: edges.map(stripEdgeEphemeral),
     storyboard,
+    cover,
     storyPlan,
     bookmarks: bookmarks?.length ? bookmarks : undefined,
   };
@@ -72,7 +73,8 @@ export function parseCanvasJson(raw: string): CanvasDocument {
       !Array.isArray(row.cards) || row.cards.some(v => typeof v !== "string") || !Number.isInteger(row.duration)))) {
     throw new Error("智能分镜草稿损坏，已停止加载以保护原项目");
   }
-  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges), storyboard, bookmarks, storyPlan };
+  const cover=typeof parsed.cover?.assetId==="string" && typeof parsed.cover.thumbPath==="string" ? parsed.cover : undefined;
+  return { schema_version: CURRENT_CANVAS_SCHEMA_VERSION, ...cloneGraphSnapshot(parsed.nodes, parsed.edges), storyboard, bookmarks, storyPlan,cover };
 }
 
 export function parseViewportJson(raw: string): CanvasViewport {

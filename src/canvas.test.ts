@@ -8,7 +8,7 @@ import { queuePoster } from "@/lib/video-thumb";
 import { connectionFromHandles, dropPort, planConnection, referencePorts, validateConnection, videoMode } from "@/lib/ports";
 import { instantiate, portableGraph } from "@/lib/templates";
 import { matchesAsset, type Asset } from "@/lib/library";
-import { canvasShots, moveShot, shotFrames } from "@/lib/storyboard";
+import { canvasShots, moveShot, shotFrames,shotAt,shotSource } from "@/lib/storyboard";
 import type { Output } from "@/lib/ai";
 import { useCanvasStore } from "@/stores/canvas";
 import { editedNodes } from "@/lib/image-edit";
@@ -104,8 +104,19 @@ it("uses the current output of a copied project, with selected video nodes takin
   ] as Output[];
   const nodes = [input, text, generated];
   expect(canvasShots(nodes, outputs, videos).map(s => s.assetId)).toEqual(["copy", "import"]);
+  const shot = canvasShots(nodes, outputs, videos)[0];
+  expect(shotSource(shot,nodes,[])).toBe(generated);
+  expect(shotSource({...shot,nodeId:undefined},nodes,[{...outputs[0],assetId:"copy"}])).toBe(generated);
   input.selected = true;
   expect(canvasShots(nodes, outputs, videos).map(s => s.assetId)).toEqual(["import"]);
+});
+
+it("locates preview cuts on the 24 fps export timeline including the final frame",()=>{
+  const frames=[12,7,24];
+  expect(shotAt(frames,11/24)).toBe(0);
+  expect(shotAt(frames,12/24)).toBe(1);
+  expect(shotAt(frames,19/24)).toBe(2);
+  expect(shotAt(frames,43/24)).toBe(2);
 });
 
 it("keeps per-shot trims on reorder, across saves and graph undo, and isolated from other projects", async () => {

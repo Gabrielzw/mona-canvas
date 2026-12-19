@@ -90,12 +90,11 @@ impl Queue {
 
     pub fn run(&self, project: &str, node: &str, downstream: bool) -> AppResult<usize> {
         let canvas = self.db.get_project(project)?;
-        let saved = self.db.provider()?;
-        let plans = graph::plan_scope(
+        let plans = graph::plan_sites(
             &canvas.canvas_json,
             &[node.into()],
             downstream,
-            &saved.settings,
+            &self.db.models()?,
             &self.db.outputs(project)?,
             &self.db.cards()?,
         )?;
@@ -108,15 +107,73 @@ impl Queue {
         members: &[String],
         skip_completed: bool,
     ) -> AppResult<usize> {
-        let plans = graph::plan_scope(
+        let plans = graph::plan_sites(
             &self.db.get_project(project)?.canvas_json,
             members,
             false,
-            &self.db.provider()?.settings,
+            &self.db.models()?,
             &self.db.outputs(project)?,
             &self.db.cards()?,
         )?;
         self.submit(project, plans, skip_completed)
+    }
+
+    pub fn compare(
+        &self,
+        project: &str,
+        node: &str,
+        choices: &[(String, String)],
+    ) -> AppResult<usize> {
+        if !(2..=8).contains(&choices.len())
+            || choices
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != choices.len()
+        {
+            return Err(AppError::Ai("请选择 2–8 个不同的模型".into()));
+        }
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&self.db.get_project(project)?.canvas_json)?;
+        let index = doc["nodes"]
+            .as_array()
+            .and_then(|nodes| {
+                nodes.iter().position(|n| {
+                    n["id"] == node && matches!(n["type"].as_str(), Some("llm" | "image" | "video"))
+                })
+            })
+            .ok_or_else(|| AppError::Ai("请选择生成节点".into()))?;
+        let sites = self.db.models()?;
+        let outputs = self.db.outputs(project)?;
+        let cards = self.db.cards()?;
+        let batch = uuid::Uuid::new_v4().to_string();
+        let mut plans = vec![];
+        for (slot, (site, model)) in choices.iter().enumerate() {
+            if site.is_empty() || model.trim().is_empty() {
+                return Err(AppError::Ai("请选择服务商和模型".into()));
+            }
+            let data = &mut doc["nodes"][index]["data"];
+            data["providerId"] = site.clone().into();
+            data["model"] = model.clone().into();
+            data["count"] = 1.into();
+            let mut plan = graph::plan_sites(
+                &doc.to_string(),
+                &[node.into()],
+                false,
+                &sites,
+                &outputs,
+                &cards,
+            )?
+            .remove(0);
+            plan.job.batch = Some(graph::Batch {
+                comparison: true,
+                id: batch.clone(),
+                slot: slot as u8,
+                count: choices.len() as u8,
+            });
+            plans.push(plan);
+        }
+        self.submit(project, plans, false)
     }
 
     fn submit(
@@ -125,13 +182,12 @@ impl Queue {
         plans: Vec<graph::Plan>,
         skip_completed: bool,
     ) -> AppResult<usize> {
-        let saved = self.db.provider()?;
-        for chat in [true, false] {
-            if let Some(plan) = plans
-                .iter()
-                .find(|p| p.job.frame.is_none() && (p.job.kind == Kind::Llm) == chat)
-            {
-                saved.key(chat, plan.job.url(), None)?;
+        let mut checked = std::collections::HashSet::new();
+        for plan in &plans {
+            let chat = plan.job.kind == Kind::Llm;
+            let id = &plan.job.settings.id;
+            if plan.job.frame.is_none() && checked.insert((id, chat)) {
+                self.db.site(id)?.key(chat, plan.job.url(), None)?;
             }
         }
         self.db
@@ -171,7 +227,6 @@ impl Queue {
     }
 
     fn dispatch(self: &Arc<Self>) -> AppResult<()> {
-        let limit = self.db.provider()?.settings.concurrency;
         for t in self.db.tasks(None)? {
             let mut active = self.running.lock().unwrap();
             if active.contains_key(&t.id) {
@@ -199,7 +254,7 @@ impl Queue {
                 .values()
                 .filter(|(site, _)| site == job.url())
                 .count()
-                >= limit
+                >= job.settings.concurrency
             {
                 continue;
             }
@@ -295,7 +350,7 @@ impl Queue {
             result.committed = true;
             return Ok(());
         }
-        let saved = self.db.provider()?;
+        let saved = self.db.site(&job.settings.id)?;
         let key = saved.key(job.kind == Kind::Llm, job.url(), None)?;
         let provider = Provider::new(job.settings.clone(), key)?;
         self.process(t, job, &provider).await
@@ -339,7 +394,12 @@ impl Queue {
             }
         };
         if let Reply::Submitted(ref remote) = reply {
-            advance("polling", t.progress.map_or(-1, i16::from), Some(remote))?;
+            if t.external.is_none() {
+                self.db.submitted(&t.id, remote, p.charge())?;
+                self.emit(&t.id);
+            } else {
+                advance("polling", t.progress.map_or(-1, i16::from), Some(remote))?;
+            }
             let delay = Duration::from_secs(if job.kind == Kind::Video { 9 } else { 5 });
             let mut failures = 0;
             let mut immediate = t.external.is_some();
@@ -367,6 +427,15 @@ impl Queue {
             return self.db.stop(&t.id, Some(&reason), true);
         }
         advance("downloading", -1, None)?;
+        if let Err(e) = self.db.record_usage(
+            job.usage_id.as_deref().unwrap_or(&t.id),
+            &t.project_id,
+            &job.settings,
+            &job.model,
+            p.charge().or_else(|| job.submitted_charge.clone()),
+        ) {
+            log::warn!("费用记录失败：{e}");
+        }
         let dirs = self.paths.ensure_project_dirs(&t.project_id)?;
         let mut result = files::save(p, dirs, &t.id, job.kind, reply).await?;
         self.db.finish(

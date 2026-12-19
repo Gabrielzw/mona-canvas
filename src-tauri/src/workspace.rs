@@ -151,24 +151,37 @@ fn rebase_database(file: &Path, src: &Path, dst: &Path) -> AppResult<()> {
     let mut db = Connection::open(file)?;
     let tx = db.transaction()?;
     let rewrite = |path: &str| rebase_path(path, src, dst);
-    let projects = {
-        let mut stmt = tx.prepare("SELECT id, canvas_json FROM projects")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.collect::<Result<Vec<_>, _>>()?
-    };
-    for (id, raw) in projects {
-        let mut canvas =
-            serde_json::from_str(&raw).map_err(|e| AppError::InvalidConfig(e.to_string()))?;
-        rewrite_canvas_value(&mut canvas, &rewrite, &Default::default());
-        tx.execute(
-            "UPDATE projects SET canvas_json=?1 WHERE id=?2",
-            params![canvas.to_string(), id],
-        )?;
+    for table in ["projects", "snapshots"] {
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+            [table],
+            |row| row.get::<_, bool>(0),
+        )? {
+            continue;
+        }
+        let projects = {
+            let mut stmt =
+                tx.prepare(&format!("SELECT id, canvas_json,cover_path FROM {table}"))?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for (id, raw, cover) in projects {
+            let mut canvas =
+                serde_json::from_str(&raw).map_err(|e| AppError::InvalidConfig(e.to_string()))?;
+            rewrite_canvas_value(&mut canvas, &rewrite, &Default::default());
+            tx.execute(
+                &format!("UPDATE {table} SET canvas_json=?1,cover_path=?3 WHERE id=?2"),
+                params![canvas.to_string(), id, cover.as_deref().map(rewrite)],
+            )?;
+        }
     }
     for (table, column) in [
-        ("projects", "cover_path"),
         ("assets", "file_path"),
         ("assets", "thumb_path"),
         ("node_outputs", "file_path"),

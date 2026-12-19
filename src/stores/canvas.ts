@@ -88,6 +88,7 @@ function selectedSnapshot(nodes: MonaNode[], edges: MonaEdge[]) {
 interface CanvasState {
   projectId: string | null;
   storyboard?: Storyboard;
+  cover?: { assetId:string;thumbPath:string };
   storyPlan?: StoryPlan;
   setStoryPlan: (plan: StoryPlan) => void;
   applyPrompts: (ids: string[], prompt: string) => void;
@@ -218,6 +219,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const viewport = parseViewportJson(detail.viewportJson);
     set({
       projectId: detail.id,
+      cover:doc.cover,
       storyboard: doc.storyboard,
       storyPlan: doc.storyPlan,
       bookmarks: doc.bookmarks ?? [],
@@ -245,6 +247,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       projectId: null,
       storyboard: undefined,
+      cover:undefined,
       storyPlan: undefined,
       bookmarks: [],
       nodes: [],
@@ -756,9 +759,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         try {
           if (content) {
             set({ saveStatus: "saving", saveError: null });
-            const coverPath = deriveProjectCover(nodes);
+            const cover=get().cover;
+            const coverPath = cover?.thumbPath ?? deriveProjectCover(nodes);
             const updatedAt = await saveProjectCanvas({
-              id: projectId, canvasJson: serializeCanvasJson(nodes, edges, storyboard, bookmarks, storyPlan), viewportJson,
+              id: projectId, canvasJson: serializeCanvasJson(nodes, edges, storyboard, bookmarks, storyPlan,cover), viewportJson,
               schemaVersion: CURRENT_CANVAS_SCHEMA_VERSION, coverPath,
             });
             if (session !== owner) return false;

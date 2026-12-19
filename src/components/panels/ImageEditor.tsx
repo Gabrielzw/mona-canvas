@@ -1,3 +1,4 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { useReactFlow } from "@xyflow/react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Dialog } from "radix-ui";
@@ -197,8 +198,8 @@ function Editor({ image, projectId }: { image: Preview; projectId: string }) {
                 >
                   {items.map((a, i) => (
                     <div className="relative min-h-0 min-w-0 flex-1 basis-0 self-stretch" key={a.id}>
-                      <img
-                        src={toAssetUrl(a.thumbPath ?? a.filePath!)}
+                      <Thumbnail
+                        path={a.thumbPath ?? a.filePath!}
                         alt={a.name}
                         className="size-full object-contain"
                       />
@@ -508,10 +509,10 @@ function Editor({ image, projectId }: { image: Preview; projectId: string }) {
                             )
                           }
                         >
-                          <img
+                          <Thumbnail
                             className="aspect-square w-full object-cover"
                             loading="lazy"
-                            src={toAssetUrl(a.thumbPath ?? undefined)}
+                            path={a.thumbPath ?? undefined}
                             alt={a.name}
                           />
                         </button>

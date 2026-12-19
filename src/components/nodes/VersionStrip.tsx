@@ -1,8 +1,8 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Check, Columns2, Expand, Heart, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Output } from "@/lib/ai";
-import { toAssetUrl } from "@/lib/ipc";
 import { previewOf, restoreParams, versionImpact } from "@/lib/versions";
 import { useCanvasStore } from "@/stores/canvas";
 import { openViewer } from "@/stores/preview";
@@ -14,7 +14,10 @@ export function VersionStrip({ history, kind, title }: { history: Output[]; kind
   const active = history.find(o => o.active);
   const reset = () => useTasks.setState({ hoverId: undefined });
   useEffect(() => () => { useTasks.setState({ hoverId: undefined }); }, []);
-  if (!active) return null;
+  if (!active) return history.length ? <div className="mb-2 flex items-center gap-2 overflow-x-auto text-xs">
+    <span className="shrink-0">快照未选用结果</span>
+    {history.map((o,i)=><button key={o.id} className="version-action shrink-0" title={o.model} onClick={()=>void chooseOutput(o.id)}>选用 v{history.length-i}</button>)}
+  </div> : null;
   async function remove(o: Output) {
     const { nodes, edges, storyboard } = useCanvasStore.getState();
     const uses = versionImpact(o,nodes,edges,storyboard);
@@ -42,7 +45,7 @@ export function VersionStrip({ history, kind, title }: { history: Output[]; kind
         const version = `v${history.length-i}`;
         return <button key={o.id} aria-pressed={o.active} aria-label={version}
           className="relative h-14 w-18 shrink-0 overflow-hidden rounded-lg bg-media text-media-foreground aria-pressed:ring-2 aria-pressed:ring-primary"
-          title={`${version} · ${new Date(o.createdAt).toLocaleString()} · ${o.model}\n${o.prompt}`}
+          title={`${version} · ${new Date(o.createdAt).toLocaleString()} · ${o.params.providerName??""} ${o.model}\n${o.prompt}`}
           onMouseEnter={() => useTasks.setState({ hoverId: o.id })} onMouseLeave={reset}
           onClick={() => {
             reset();
@@ -50,7 +53,7 @@ export function VersionStrip({ history, kind, title }: { history: Output[]; kind
               if (first !== o.id) { openViewer(previewOf(o,kind,title), [first,o.id]); setFirst(undefined); }
             } else void chooseOutput(o.id);
           }}>
-          {o.thumbPath ? <img src={toAssetUrl(o.thumbPath)} loading="lazy" decoding="async" className="size-full object-cover" alt="" /> : "无封面"}
+          {o.thumbPath ? <Thumbnail path={o.thumbPath} loading="lazy" decoding="async" className="size-full object-cover" alt="" /> : "无封面"}
           <span className="absolute bottom-0 left-0 rounded-tr-lg bg-media/80 px-1.5 font-mono text-[10px] tabular-nums">{version}</span>
           {o.active && <Check size={15} className="absolute top-1 left-1 rounded-full bg-primary p-0.5 text-primary-foreground" />}
           {favorites.includes(o.assetId ?? o.id) && <Heart size={13} fill="currentColor" className="absolute top-1 right-1 drop-shadow" />}

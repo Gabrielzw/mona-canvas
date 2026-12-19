@@ -19,7 +19,7 @@ export function restoreParams(o: Output) {
   if (!node) return;
   const patch = frame ? typeof frame === "object" ? { mode: "at", seconds: String(frame.At) }
     : { mode: frame.toLowerCase() }
-    : { model: o.model, prompt: p.template ?? o.prompt,
+    : { providerId:p.providerId??"primary", model: o.model, prompt: p.template ?? o.prompt,
       ...(node.type === "llm" ? { temperature: String(p.temperature ?? 0.7) } : { size: p.size ?? "" }),
       ...(node.type === "image" ? { count: p.count ?? 1 } : {}),
       ...(node.type === "video" ? { duration: String(p.duration ?? 5) } : {}) };

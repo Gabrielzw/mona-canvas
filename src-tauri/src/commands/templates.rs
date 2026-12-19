@@ -82,7 +82,10 @@ impl Workflow {
         {
             return Err(invalid("模板名称或说明无效"));
         }
-        let secrets = db.provider()?.template_secrets()?;
+        let mut secrets = Vec::new();
+        for site in db.sites()? {
+            secrets.extend(site.template_secrets()?);
+        }
         let sensitive = Regex::new(concat!(
             r#"(?i)(?:sk-[\w.-]{5,}|\bbearer\s+\S+|"#,
             r#"(?:api[-_ ]?key|access[-_ ]?token|authorization|secret|password|token)["']?\s*[:=：]\s*["']?[^\r\n]+|"#,

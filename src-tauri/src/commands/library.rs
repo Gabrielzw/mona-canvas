@@ -23,7 +23,7 @@ pub fn save_card(state: State<'_, AppState>, card: Card) -> AppResult<()> {
     state.db.save_card(card)
 }
 
-pub(super) async fn with_media<T: Send + 'static>(
+pub(crate) async fn with_media<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce(&DataPaths, &Database) -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {

@@ -58,6 +58,7 @@ pub(crate) trait VideoProvider {
     async fn video(&self, input: &Request) -> AppResult<Reply>;
 }
 pub struct Provider {
+    charge: std::sync::Mutex<Option<(f64, String)>>,
     client: Client,
     settings: Settings,
     key: String,
@@ -114,6 +115,7 @@ impl Provider {
             .build()
             .map_err(network)?;
         Ok(Self {
+            charge: Default::default(),
             client,
             settings,
             key,
@@ -259,7 +261,54 @@ impl Provider {
             .ok_or_else(|| AppError::Ai("上传参考素材失败".into()))
     }
 
+    pub fn charge(&self) -> Option<(f64, String)> {
+        self.charge.lock().unwrap().clone()
+    }
+
+    fn capture_charge(&self, v: &Value) {
+        for path in [
+            "/usage/total_cost",
+            "/usage/cost",
+            "/total_cost",
+            "/cost",
+            "/data/cost",
+            "/billing/amount",
+            "/cost_cents",
+        ] {
+            let Some(value) = v.pointer(path) else {
+                continue;
+            };
+            let Some(amount) = value
+                .as_f64()
+                .or_else(|| value.as_str()?.parse::<f64>().ok())
+                .filter(|p| p.is_finite() && *p >= 0.)
+            else {
+                continue;
+            };
+            let unit = [
+                "/usage/currency",
+                "/currency",
+                "/billing/currency",
+                "/data/currency",
+            ]
+            .iter()
+            .find_map(|p| field(v, p))
+            .filter(|s| s.len() <= 12 && s.chars().all(char::is_alphabetic))
+            .unwrap_or(&self.settings.currency);
+            *self.charge.lock().unwrap() = Some((
+                if path == "/cost_cents" {
+                    amount / 100.
+                } else {
+                    amount
+                },
+                unit.to_uppercase(),
+            ));
+            break;
+        }
+    }
+
     fn parse(&self, kind: Kind, v: &Value, submitting: bool) -> AppResult<Reply> {
+        self.capture_charge(v);
         let video = kind == Kind::Video;
         let s = &self.settings;
         let status = field(v, if video { &s.status_field } else { "/status" })
@@ -375,10 +424,20 @@ impl ChatProvider for Provider {
             }
             None => json!(r.prompt),
         };
-        let body = json!({"model":r.model,"messages":[{"role":"user","content":content}],"temperature":r.temperature,"stream":false});
+        let mut body =
+            json!({"model":r.model,"messages":[{"role":"user","content":content}],"stream":false});
+        if !self
+            .settings
+            .rules
+            .get(&r.model)
+            .is_some_and(|rule| rule.no_temperature)
+        {
+            body["temperature"] = json!(r.temperature);
+        }
         let v = self
             .json(self.post(true, "chat/completions").json(&body))
             .await?;
+        self.capture_charge(&v);
         field(&v, "/choices/0/message/content")
             .map(|text| Reply::Text(text.into()))
             .ok_or_else(|| AppError::Ai("未返回文本内容，请检查聊天模型".into()))
@@ -413,7 +472,10 @@ impl ImageProvider for Provider {
 
 impl VideoProvider for Provider {
     async fn video(&self, r: &Request) -> AppResult<Reply> {
-        let mut body = json!({"model":r.model,"prompt":r.prompt,"duration":r.duration});
+        let mut body = json!({"model":r.model,"prompt":r.prompt});
+        if r.duration > 0 {
+            body["duration"] = json!(r.duration);
+        }
         if r.first.is_none() && !r.size.is_empty() {
             body["aspect_ratio"] = json!(r.size);
         }

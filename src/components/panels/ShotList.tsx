@@ -1,3 +1,4 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { ChevronDown, ChevronUp, GripVertical, Play, Square, Trash2, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -13,13 +14,21 @@ interface Props {
   failures: Record<string, string>;
   change: (shots: Shot[]) => void;
   busy: boolean;
+  current: string;
+  select: (id:string)=>void;
+  stopSequence: ()=>void;
+  sequence: boolean;
 }
 
-export function ShotList({ shots, assets, failures, change, busy }: Props) {
+export function ShotList({ shots, assets, failures, change, busy, current,select,sequence,stopSequence }: Props) {
   const [drag, setDrag] = useState<{ from: number; to: number }>();
   const [playing, setPlaying] = useState("");
   const [previewError, setPreviewError] = useState("");
   const player = useRef<HTMLVideoElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  useEffect(()=>{
+    if(sequence) listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+  },[current,sequence]);
   useEffect(() => {
     const video = player.current;
     if (!video) return;
@@ -38,16 +47,16 @@ export function ShotList({ shots, assets, failures, change, busy }: Props) {
   const update = (id: string, patch: Partial<Shot>) => {
     change(shots.map(s => s.id === id ? { ...s, ...patch } : s));
   };
-  return <ol className="max-h-[45vh] min-h-24 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1">
+  return <ol ref={listRef} className="max-h-[45vh] min-h-16 flex-auto space-y-2 overflow-y-auto overscroll-contain pr-1">
     {shots.map((shot, i) => {
       const { id, assetId, start, end, muted } = shot;
       const asset = assets.get(assetId);
       const duration = asset?.meta.durationSec;
       const frames = shotFrames(shot, duration);
-      const preview = playing === id && !busy;
+      const preview = playing === id && !busy && !sequence;
       const issue = !asset ? "视频已缺失，请移除此镜头并重新添加"
         : failures[assetId] || (!duration ? "正在读取时长…" : !frames ? "请在视频时长内裁剪，至少保留一帧" : "");
-      return <li key={id} data-shot={i} className={cn("rounded-lg border bg-card p-2",
+      return <li key={id} data-shot={i} onClick={()=>select(id)} aria-current={id===current} className={cn("cursor-pointer rounded-lg border bg-card p-2",id===current && "border-primary",
         drag?.from === i && "opacity-50", drag?.to === i && "border-primary")}>
         <div className="flex items-center gap-2">
           {/* Pointer capture also works when WebView2 owns native file drops. */}
@@ -78,9 +87,9 @@ export function ShotList({ shots, assets, failures, change, busy }: Props) {
           </button>
           <button title={preview ? "收起预览" : "预览裁剪片段"} disabled={!frames}
             className="relative grid h-12 w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-media text-media-foreground"
-            onClick={() => { setPlaying(preview ? "" : id); setPreviewError(""); }}>
-            {asset?.thumbPath && <img className="absolute size-full object-cover opacity-75" alt="" draggable={false}
-              loading="lazy" decoding="async" src={toAssetUrl(asset.thumbPath)} />}
+            onClick={() => { stopSequence(); setPlaying(preview ? "" : id); setPreviewError(""); }}>
+            {asset?.thumbPath && <Thumbnail className="absolute size-full object-cover opacity-75" alt="" draggable={false}
+              loading="lazy" decoding="async" path={asset.thumbPath} />}
             {preview ? <Square size={14} className="relative" /> : <Play size={14} className="relative" fill="currentColor" />}
           </button>
           <div className="min-w-0 flex-1 space-y-1">

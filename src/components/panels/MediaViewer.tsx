@@ -37,7 +37,7 @@ function Pane({ item, output, projectId, version }: { item: Preview; output?: Ou
     {item.kind === "image" ? <Picture item={item}/> : <Movie item={item} projectId={projectId}/>}
     {output && <div className="mx-auto max-h-[22vh] w-full max-w-3xl overflow-auto rounded-2xl bg-media-foreground/5 px-4 py-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono break-all tabular-nums">{output.model} · {detail}</span>
+        <span className="font-mono break-all tabular-nums">{output.params.providerName} {output.model} · {detail}</span>
         <span className="opacity-60">{new Date(output.createdAt).toLocaleString()}</span>
         <button className={`${tool} ml-auto`} onClick={() => { restoreParams(output); closeViewer(); }}>恢复这版参数</button>
       </div>

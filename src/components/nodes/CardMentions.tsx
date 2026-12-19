@@ -1,6 +1,6 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { Popover } from "radix-ui";
 import { views, type cardReferences } from "@/lib/cards";
-import { toAssetUrl } from "@/lib/ipc";
 import { useCanvasStore } from "@/stores/canvas";
 import { useTasks } from "@/stores/tasks";
 import { Picker, type Generator } from "./Parameters";
@@ -13,9 +13,9 @@ export function CardMentions({ id, data, refs, warning }: Generator & ReturnType
     const img = images.find((a) => a.id === asset);
     return (
       img?.thumbPath && (
-        <img
+        <Thumbnail
           className="size-10 shrink-0 rounded-lg bg-muted object-contain"
-          src={toAssetUrl(img.thumbPath)}
+          path={img.thumbPath}
           alt={img.name}
         />
       )

@@ -39,6 +39,22 @@ pub fn get_provider(state: State<'_, AppState>) -> AppResult<PublicSettings> {
 }
 
 #[tauri::command]
+pub fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<PublicSettings>> {
+    state.db.sites()?.iter().map(|site| site.public()).collect()
+}
+
+#[tauri::command]
+pub fn compare_models(
+    queue: State<'_, Arc<Queue>>,
+    project_id: String,
+    node_id: String,
+    choices: Vec<(String, String)>,
+) -> AppResult<usize> {
+    let _gate = super::updater::submission_guard()?;
+    queue.compare(&project_id, &node_id, &choices)
+}
+
+#[tauri::command]
 pub fn save_provider(
     state: State<'_, AppState>,
     settings: Settings,
@@ -56,10 +72,14 @@ pub async fn test_provider(
     chat: bool,
 ) -> AppResult<Probe> {
     settings.validate()?;
-    let key = state
-        .db
-        .provider()?
-        .key(chat, settings.url(chat), key.as_deref())?;
+    let key = if let Some(k) = key.filter(|v| !v.trim().is_empty()) {
+        k.trim().to_owned()
+    } else {
+        state
+            .db
+            .site(&settings.id)?
+            .key(chat, settings.url(chat), None)?
+    };
     Provider::new(settings, key)?.probe(chat).await
 }
 
@@ -101,7 +121,10 @@ pub async fn assist_prompt(
         return Err(AppError::Ai("请在设置中填写默认聊天模型".into()));
     }
     let key = saved.key(true, saved.settings.url(true), None)?;
-    let provider = Provider::new(saved.settings, key)?;
+    if asset_id.is_some() && saved.settings.reference_limits.get(&model) == Some(&0) {
+        return Err(AppError::Ai("默认聊天模型不支持参考图".into()));
+    }
+    let provider = Provider::new(saved.settings.clone(), key)?;
     let reference = if let Some(id) = asset_id {
         let (path, _, _) =
             super::library::source(&state.data_paths, &state.db, Some(&project_id), &id)?;
@@ -127,7 +150,18 @@ pub async fn assist_prompt(
         last: None,
     };
     match provider.chat(&request).await? {
-        Reply::Text(text) if !text.trim().is_empty() => Ok(text.trim().to_owned()),
+        Reply::Text(text) if !text.trim().is_empty() => {
+            if let Err(e) = state.db.record_usage(
+                &uuid::Uuid::new_v4().to_string(),
+                &project_id,
+                &saved.settings,
+                &request.model,
+                provider.charge(),
+            ) {
+                log::warn!("费用记录失败：{e}");
+            }
+            Ok(text.trim().to_owned())
+        }
         _ => Err(AppError::Ai("聊天模型未返回建议，请重试".into())),
     }
 }

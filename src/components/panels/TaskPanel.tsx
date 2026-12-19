@@ -10,6 +10,7 @@ import { TRANSITION_PANEL } from "@/lib/motion";
 import { useCanvasStore } from "@/stores/canvas";
 import { runNode, taskAction, useTasks } from "@/stores/tasks";
 import { StoryboardDialog } from "./StoryboardDialog";
+import { SnapshotDialog } from "./SnapshotDialog";
 import { BatchDialog } from "./BatchDialog";
 
 function Row({ task, now, superseded, check }: { task: Task; now: number; superseded: boolean; check?: React.ReactNode }) {
@@ -18,7 +19,7 @@ function Row({ task, now, superseded, check }: { task: Task; now: number; supers
     <li className="space-y-2 rounded-lg border bg-card p-3 text-xs">
       <div className="flex items-center justify-between gap-3">
         {check}
-        <span className="truncate font-medium">{task.title}{task.batch && ` · 第 ${task.batch.slot+1}/${task.batch.count} 张`}</span>
+        <span className="truncate font-medium">{task.title}{task.batch && ` · 第 ${task.batch.slot+1}/${task.batch.count} ${task.batch.comparison?"项":"张"}`}</span>
         <span className={`shrink-0 ${active ? "text-warning" : task.status === "failed" ? "text-destructive" : task.status === "succeeded" ? "text-success" : "text-muted-foreground"}`}>
           {statusLabels[task.status]} {active && task.progress !== null && `${task.progress}%`}
         </span>
@@ -82,6 +83,7 @@ export function TaskPanel({ projectId }: { projectId: string }) {
     <>
       {scope && <BatchDialog projectId={projectId} scope={scope}/>}
       <div className="absolute top-4 right-4 z-20 flex gap-2">
+        <SnapshotDialog projectId={projectId}/>
         <Button size="sm" variant="outline" className="surface-glass rounded-full text-xs" onClick={()=>{
           setOpen(false);
           useTasks.setState({batchScope:useCanvasStore.getState().nodes.filter(n=>n.selected).map(n=>n.id)});

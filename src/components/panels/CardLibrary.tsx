@@ -1,7 +1,7 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { Pencil, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { views } from "@/lib/cards";
-import { toAssetUrl } from "@/lib/ipc";
 import { library, type Asset, type ReferenceCard } from "@/lib/library";
 
 const blank: ReferenceCard = {
@@ -34,10 +34,10 @@ export function CardLibrary({ items, query, only }: { items: Asset[]; query: str
   const thumb = (id?: string | null) => {
     const a = images.find((a) => a.id === id);
     return a?.thumbPath ? (
-      <img
+      <Thumbnail
         className="size-12 shrink-0 rounded-lg bg-muted object-contain"
         alt={a.name}
-        src={toAssetUrl(a.thumbPath)}
+        path={a.thumbPath}
       />
     ) : null;
   };

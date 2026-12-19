@@ -15,7 +15,7 @@ export function BatchDialog({ projectId, scope }: { projectId: string; scope: st
   const running = useTasks((s) => s.tasks);
   const cards = useTasks((s) => s.cards);
   useDefaultModel("image");
-  const settings = useTasks((s) => s.defaults);
+  const sites = useTasks((s) => s.sites);
   const paused = useTasks((s) => s.paused);
   const [all, setAll] = useState(!scope.length);
   const rows = batchRows(nodes, all ? [] : scope);
@@ -34,7 +34,7 @@ export function BatchDialog({ projectId, scope }: { projectId: string; scope: st
   for (const n of tasks) {
     if (blocked.has(n.id)) warning = "节点正在运行，请等待完成或取消选择";
     else if (n.type === "image" || n.type === "video" || n.type === "llm")
-      warning = cardReferences(n, nodes, edges, cards, settings).warning;
+      warning = cardReferences(n, nodes, edges, cards, sites.find(s=>s.id===(n.data.providerId||"primary"))).warning;
     if (warning) {
       warning = `${n.data.title}：${warning}`;
       break;
@@ -131,7 +131,11 @@ export function BatchDialog({ projectId, scope }: { projectId: string; scope: st
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{r.title}</span>
                     <span className="mt-1 block break-all text-muted-foreground">
-                      {r.nodes.map((n) => n.data.title + (completed.has(n.id) ? " ✓" : "")).join(" / ")}
+                      {r.nodes.map((n) => {
+                        const site=sites.find(s=>s.id===(n.data.providerId||"primary"));
+                        const model=n.type==="image"||n.type==="video"||n.type==="llm" ? `${site?.name??"未配置"} · ${n.data.model || site?.[n.type] || "未选模型"}`:"本地";
+                        return `${n.data.title}（${model}）${completed.has(n.id)?" ✓":""}`;
+                      }).join(" / ")}
                     </span>
                   </span>
                   <span className="font-mono tabular-nums">

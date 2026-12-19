@@ -13,6 +13,7 @@ export interface FrameData extends Record<string, unknown> {
 }
 
 export interface AiNodeData extends Record<string, unknown> {
+  providerId?: string;
   cardUses?: Record<string, { image?: number; outfit?: string }>;
   count?: number;
   title: string;
@@ -97,6 +98,7 @@ export type MonaEdge = Edge<MonaEdgeData>;
 
 export interface Shot {
   id: string;
+  nodeId?: string;
   assetId: string;
   start: number;
   end: number | null;
@@ -110,6 +112,7 @@ export interface Storyboard {
 }
 
 export interface CanvasDocument {
+  cover?: {assetId:string;thumbPath:string};
   schema_version: number;
   nodes: MonaNode[];
   edges: MonaEdge[];

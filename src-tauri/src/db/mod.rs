@@ -1,5 +1,7 @@
 pub mod cards;
 pub mod projects;
+pub mod snapshots;
+pub mod usage;
 
 use crate::config::{AppResult, AppSettings, ThemeMode};
 use chrono::Utc;
@@ -9,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
-const DB_VERSION: i32 = 5;
+const DB_VERSION: i32 = 6;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -191,6 +193,25 @@ impl Database {
                     );
                 ",
                 )?;
+            }
+            if version < 6 {
+                tx.execute_batch("
+                    CREATE TABLE IF NOT EXISTS snapshots(
+                        id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                        name TEXT NOT NULL, automatic INTEGER NOT NULL, created_at TEXT NOT NULL,
+                        canvas_json TEXT NOT NULL, viewport_json TEXT NOT NULL, cover_path TEXT,
+                        outputs TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_snapshots ON snapshots(project_id,created_at);
+                    CREATE TABLE IF NOT EXISTS usage_log(
+                        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, project_name TEXT NOT NULL,
+                        site TEXT NOT NULL, model TEXT NOT NULL, currency TEXT NOT NULL,
+                        actual REAL, estimate REAL, created_at TEXT NOT NULL
+                    );
+                    INSERT OR IGNORE INTO usage_log(id,project_id,project_name,site,model,currency,created_at)
+                    SELECT t.id,p.id,p.name,t.provider,t.model,'',t.finished_at FROM tasks t
+                    JOIN projects p ON t.project_id=p.id WHERE t.status='succeeded' AND t.task_type!='frame';
+                ")?;
             }
             tx.pragma_update(None, "user_version", DB_VERSION)?;
             tx.commit()?;

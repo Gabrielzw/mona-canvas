@@ -1,3 +1,4 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { Download, Expand, Heart, Image, Play, RefreshCw, Square, SquarePlay, Upload } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useContext, useEffect, useState } from "react";
@@ -134,7 +135,7 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio, outpu
         }} />
       <button className="nodrag media-replace" onClick={() => stopVideoPlayback(id)}><Square size={12} />封面</button>
     </> : <>
-      {poster && !broken ? <img draggable={false} decoding="async" loading="lazy" src={toAssetUrl(poster)} alt={data.title}
+      {poster && !broken ? <Thumbnail draggable={false} decoding="async" loading="lazy" path={poster} alt={data.title}
         onError={() => setBroken(true)} /> : <span className="absolute bottom-3 text-xs text-muted-foreground">
         {video ? broken ? "无法加载封面" : inspect ? "正在生成封面" : "悬停生成封面" : failed ? "图片无法加载" : "悬停查看原图"}
       </span>}

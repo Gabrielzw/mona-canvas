@@ -14,6 +14,8 @@ import {
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { ProviderCard } from "@/components/panels/ProviderCard";
+import { UsageCard } from "@/components/panels/UsageCard";
+import { StorageManager } from "@/components/panels/StorageManager";
 import { usePreferences } from "@/stores/preview";
 import { UpdaterCard } from "@/components/panels/UpdaterCard";
 import { Button } from "@/components/ui/button";
@@ -98,6 +100,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
 
         <UpdaterCard version={systemInfo?.appVersion} />
         <ProviderCard />
+        {systemInfo && <UsageCard/>}
         <PreviewPreferences />
         {/* Theme card */}
         <Card className="rounded-2xl border-border bg-card shadow-none">
@@ -208,6 +211,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
                   </p>
                 )}
 
+                <StorageManager/>
                 <CacheTools key={systemInfo.dataPaths.cacheDir} refreshing={loading} />
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
                   <div className="flex items-center gap-2 text-xs">
@@ -310,11 +314,11 @@ function PreviewPreferences() {
   const preferences = usePreferences();
   return <Card className="rounded-2xl shadow-none">
     <CardHeader>
-      <CardTitle className="font-display text-base">预览与任务提醒</CardTitle>
-      <CardDescription className="text-xs">双击打开预览 · ← / → 切换版本 · Esc 退出 · Ctrl + Enter 生成</CardDescription>
+      <CardTitle className="font-display text-base">快捷键、预览与任务提醒</CardTitle>
+      <CardDescription className="text-xs">双击打开预览 · ← / → 切换版本 · Esc 退出 · Ctrl + S 保存 · Ctrl + F 搜索 · Ctrl + G 分组</CardDescription>
     </CardHeader>
     <CardContent className="grid grid-cols-2 gap-3 text-xs">
-      {([["hoverVideo", "悬停时静音预览视频"], ["merge", "同一批图片合并提醒"], ["sound", "任务结束提示音"], ["desktop", "Windows 桌面通知"]] as const)
+      {([["generateShortcut","Ctrl + Enter 生成 · 加 Shift 运行下游"],["toolShortcuts","V 选择 · H / 空格平移 · Shift + F 适配"],["hoverVideo", "悬停时静音预览视频"], ["merge", "同一批任务合并提醒"], ["sound", "任务结束提示音"], ["desktop", "Windows 桌面通知"]] as const)
         .map(([key,label]) => <label key={key} className="flex items-center justify-between rounded-lg border p-3">
           {label}<input className="accent-primary" type="checkbox" checked={preferences[key]}
             onChange={e => usePreferences.setState({ [key]: e.target.checked })} />

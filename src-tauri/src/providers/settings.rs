@@ -8,9 +8,42 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ModelRule {
+    pub price: Option<f64>,
+    pub ratios: Option<Vec<String>>,
+    pub durations: Option<Vec<u32>>,
+    pub no_temperature: bool,
+}
+
+fn primary() -> String {
+    "primary".into()
+}
+fn default_name() -> String {
+    "主站".into()
+}
+fn currency() -> String {
+    "CNY".into()
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default = "primary")]
+    pub id: String,
+    #[serde(default = "default_name")]
+    pub name: String,
+    #[serde(default = "currency")]
+    pub currency: String,
+    #[serde(default)]
+    pub rules: std::collections::BTreeMap<String, ModelRule>,
+    #[serde(default)]
+    pub favorites: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub chat_models: Vec<String>,
     pub base_url: String,
     pub chat_url: String,
     pub llm: String,
@@ -32,6 +65,13 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            id: primary(),
+            name: default_name(),
+            currency: currency(),
+            rules: Default::default(),
+            favorites: vec![],
+            models: vec![],
+            chat_models: vec![],
             base_url: "https://gzydjh.top/v1".into(),
             chat_url: String::new(),
             llm: String::new(),
@@ -75,6 +115,30 @@ pub fn valid_origin(url: &Url) -> bool {
 
 impl Settings {
     pub fn validate(&mut self) -> AppResult<()> {
+        if (self.id != "primary" && Uuid::parse_str(&self.id).is_err())
+            || self.name.trim().is_empty()
+            || self.name.len() > 160
+            || !matches!(self.currency.as_str(), "CNY" | "USD" | "EUR" | "积分")
+        {
+            return Err(AppError::Ai("请检查服务商名称和计费单位".into()));
+        }
+        for rule in self.rules.values() {
+            if rule.price.is_some_and(|p| !p.is_finite() || p < 0.)
+                || rule
+                    .durations
+                    .iter()
+                    .flatten()
+                    .any(|v| !(1..=60).contains(v))
+                || rule.ratios.iter().flatten().any(|v| {
+                    !matches!(
+                        v.as_str(),
+                        "16:9" | "9:16" | "4:3" | "3:4" | "1:1" | "2:3" | "3:2" | "21:9"
+                    )
+                })
+            {
+                return Err(AppError::Ai("请检查模型单价、画幅和时长（1–60 秒）".into()));
+            }
+        }
         if self.reference_limits.values().any(|limit| *limit > 32) {
             return Err(AppError::Ai("参考图上限应为 0–32 张".into()));
         }
@@ -175,23 +239,40 @@ impl Saved {
     }
 }
 
-fn load(conn: &rusqlite::Connection) -> AppResult<Saved> {
+fn load(conn: &rusqlite::Connection, id: &str) -> AppResult<Saved> {
     let raw: Option<String> = conn
         .query_row(
-            "SELECT config_json FROM provider_configs WHERE id='primary'",
-            [],
+            "SELECT config_json FROM provider_configs WHERE id=?1",
+            [id],
             |r| r.get(0),
         )
         .optional()?;
     Ok(match raw {
         Some(text) => serde_json::from_str(&text)?,
-        None => Saved::default(),
+        None if id == "primary" => Saved::default(),
+        None => return Err(AppError::Ai("服务商未配置，请重新选择".into())),
     })
 }
 
 impl Database {
     pub fn provider(&self) -> AppResult<Saved> {
-        load(&self.conn.lock().unwrap())
+        self.site("primary")
+    }
+    pub fn site(&self, id: &str) -> AppResult<Saved> {
+        load(&self.conn.lock().unwrap(), id)
+    }
+    pub fn sites(&self) -> AppResult<Vec<Saved>> {
+        let conn = self.conn.lock().unwrap();
+        let mut sites = vec![load(&conn, "primary")?];
+        let mut query =
+            conn.prepare("SELECT id FROM provider_configs WHERE id!='primary' ORDER BY name,id")?;
+        for id in query.query_map([], |r| r.get::<_, String>(0))? {
+            sites.push(load(&conn, &id?)?);
+        }
+        Ok(sites)
+    }
+    pub fn models(&self) -> AppResult<Vec<Settings>> {
+        Ok(self.sites()?.into_iter().map(|v| v.settings).collect())
     }
 
     // None keeps the credential for an unchanged URL; an empty string explicitly removes it.
@@ -203,7 +284,10 @@ impl Database {
     ) -> AppResult<PublicSettings> {
         settings.validate()?;
         let conn = self.conn.lock().unwrap();
-        let old = load(&conn)?;
+        let old = match load(&conn, &settings.id) {
+            Err(AppError::Ai(_)) => Saved::default(),
+            other => other?,
+        };
         let mut created = Vec::new();
         let mut replace =
             |previous: &str, changed: bool, value: Option<String>| -> AppResult<String> {
@@ -245,13 +329,15 @@ impl Database {
             conn.execute(
                 "INSERT OR REPLACE INTO provider_configs
               (id,name,kind,adapter_type,base_url,default_model,config_json,updated_at)
-              VALUES ('primary','AI','image',?1,?2,?3,?4,?5)",
+              VALUES (?6,?7,'image',?1,?2,?3,?4,?5)",
                 params![
                     if s.jik { "jik" } else { "compatible" },
                     s.base_url,
                     s.image,
                     serde_json::to_string(&saved)?,
-                    chrono::Utc::now().to_rfc3339()
+                    chrono::Utc::now().to_rfc3339(),
+                    s.id,
+                    s.name
                 ],
             )?;
             Ok::<_, AppError>(saved)

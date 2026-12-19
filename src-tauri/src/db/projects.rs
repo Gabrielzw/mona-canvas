@@ -107,7 +107,10 @@ impl Database {
     pub fn list_projects(&self) -> AppResult<Vec<ProjectSummary>> {
         let conn = self.conn.lock().expect("database mutex poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, name, cover_path, canvas_json, schema_version, created_at, updated_at
+            "SELECT id, name, COALESCE(cover_path,(SELECT thumb_path FROM node_outputs o
+                WHERE o.project_id=projects.id AND is_active=1 AND thumb_path IS NOT NULL
+                AND node_id IN (SELECT value->>'$.id' FROM json_each(projects.canvas_json,'$.nodes'))
+                ORDER BY o.rowid DESC LIMIT 1)), canvas_json, schema_version, created_at, updated_at
              FROM projects
              ORDER BY updated_at DESC",
         )?;

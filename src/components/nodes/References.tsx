@@ -1,7 +1,8 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { ImagePlus, Music2, Upload, Video, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { attachReference } from "@/lib/import-media";
-import { pickMediaFiles, toAssetUrl } from "@/lib/ipc";
+import { pickMediaFiles } from "@/lib/ipc";
 import { getPortDef, isReference, validateConnection } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { useTasks } from "@/stores/tasks";
@@ -61,7 +62,7 @@ export function References({ id, slots, incoming, multi }: { id: string; slots: 
       return <button key={edge.id} className="reference-slot" title={`断开${label} · ${source?.data.title}`}
         onClick={() => useCanvasStore.getState().disconnect(edge.id)}>
         {kind === "audio" && <Music2 size={16} />}
-        {thumb && <img className="size-8 rounded-lg object-cover" src={toAssetUrl(thumb)} alt={label} />}
+        {thumb && <Thumbnail className="size-8 rounded-lg object-cover" path={thumb} alt={label} />}
         <span className="max-w-28 truncate">{label} · {source?.data.title}</span><X size={12} />
       </button>;
     })}

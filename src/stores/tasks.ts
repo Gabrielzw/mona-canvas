@@ -19,17 +19,20 @@ interface Runtime {
   tasks: Task[];
   outputs: Output[];
   defaults?: ProviderSettings;
-  models: string[];
-  chatModels: string[];
+  sites:ProviderSettings[];
 }
-export const useTasks = create<Runtime>(() => ({ tasks: [], outputs: [], models: [], chatModels: [], favorites: [], cards: [], globalImages: [], paused: false }));
+export const useTasks = create<Runtime>(() => ({ tasks: [], outputs: [], sites:[], favorites: [], cards: [], globalImages: [], paused: false }));
+
+export function updateSites(sites:ProviderSettings[]) {
+  useTasks.setState({sites,defaults:sites[0]});
+}
 
 function report(err: unknown) {
   useCanvasStore.getState().showToast(String(err));
 }
 
 let version = 0;
-async function loadOutputs(projectId: string) {
+export async function loadOutputs(projectId: string) {
   const request = ++version;
   const outputs = await ai.outputs(projectId);
   if (version === request && useCanvasStore.getState().projectId === projectId) useTasks.setState({ outputs });
@@ -97,8 +100,8 @@ export function useDefaultModel(kind: Exclude<Task["kind"], "frame">) {
   useEffect(() => {
     if (defaults) return;
     let active = true;
-    void ai.settings().then(({ settings }) => {
-      if (active) useTasks.setState({ defaults: settings });
+    void ai.providers().then(rows => {
+      if (active) updateSites(rows.map(row=>row.settings));
     }).catch(report);
     return () => { active = false; };
   }, [defaults]);

@@ -124,7 +124,7 @@ pub struct CacheReport {
     skipped: usize,
 }
 
-fn linked(meta: &fs::Metadata) -> bool {
+pub(super) fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -156,6 +156,10 @@ fn scan_cache(root: &Path, clear: bool) -> AppResult<CacheReport> {
             }
             let known = if dir == root {
                 name.ends_with(".tmp")
+                    || name
+                        .strip_prefix("preview-")
+                        .and_then(|n| n.strip_suffix(".mp4"))
+                        .is_some_and(is_uuid)
                     || name.ends_with(".part")
                     || name.strip_suffix(".png").is_some_and(is_uuid)
             } else {

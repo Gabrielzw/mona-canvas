@@ -1,3 +1,4 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
@@ -397,8 +398,8 @@ function ProjectCard({
         className="canvas-dot-grid relative aspect-video w-full overflow-hidden border-b border-border text-left"
       >
         {coverUrl && coverUrl !== brokenCover ? (
-          <img
-            src={coverUrl}
+          <Thumbnail
+            path={project.coverPath}
             alt={project.name}
             loading="lazy"
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"

@@ -1,7 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AiKind } from "@/types/canvas";
 
+export interface ModelRule {
+  price?: number | null;
+  ratios?: string[] | null;
+  durations?: number[] | null;
+  noTemperature?: boolean;
+}
 export interface ProviderSettings {
+  id: string;
+  name: string;
+  currency: string;
+  models: string[];
+  chatModels: string[];
+  favorites: string[];
+  rules: Record<string,ModelRule>;
   baseUrl: string;
   chatUrl: string;
   llm: string;
@@ -38,7 +51,8 @@ export interface Task {
   model: string;
   status: keyof typeof statusLabels;
   progress: number | null;
-  batch: { id: string; slot: number; count: number } | null;
+  batch: { id: string; slot: number; count: number; comparison?:boolean } | null;
+  providerId?:string;
   retryOf: string | null;
   error: string | null;
   createdAt: string;
@@ -50,7 +64,7 @@ export interface Output {
   id: string;
   assetId: string | null;
   prompt: string;
-  params: { template?: string; size?: string; count?: number; videoMode?: string; duration?: number; temperature?: number; frame?: "First" | "Last" | { At: number } };
+  params: { providerId?:string; providerName?:string; template?: string; size?: string; count?: number; videoMode?: string; duration?: number; temperature?: number; frame?: "First" | "Last" | { At: number } };
   nodeId: string;
   filePath: string;
   thumbPath: string | null;
@@ -61,6 +75,8 @@ export interface Output {
 }
 
 export const ai = {
+  providers: () => invoke<ProviderInfo[]>("list_providers"),
+  compare: (projectId:string,nodeId:string,choices:[string,string][])=>invoke<number>("compare_models",{projectId,nodeId,choices}),
   paused: (projectId: string) => invoke<boolean>("queue_paused", { projectId }),
   pause: (projectId: string, paused: boolean) => invoke<void>("set_queue_paused", { projectId, paused }),
   retrySelected: (projectId: string, ids: string[]) => invoke<number>("retry_selected", { projectId, ids }),

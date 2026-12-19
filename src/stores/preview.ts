@@ -9,6 +9,7 @@ import { useCanvasStore } from "./canvas";
 
 export const usePreferences = create(persist(() => ({
   sound: false, desktop: false, hoverVideo: false, merge: true,
+  generateShortcut:true, toolShortcuts:true,
 }), { name: "mona-canvas:preview" }));
 
 export interface Preview {
@@ -70,7 +71,7 @@ export function useCompletionAlerts() {
       if (!ok && !failed) return;
       const state = useCanvasStore.getState();
       if (state.projectId === task.projectId && combined)
-        state.showToast(`${task.title} · 完成 ${ok} 张，失败 ${failed} 张${ok + failed < group.length ? `，已取消 ${group.length-ok-failed} 张` : ""}`);
+        state.showToast(`${task.title} · 完成 ${ok} 项，失败 ${failed} 项${ok + failed < group.length ? `，已取消 ${group.length-ok-failed} 项` : ""}`);
       if (desktop) void ai.notify(ok,failed).catch(console.warn);
       if (sound) chime();
     });

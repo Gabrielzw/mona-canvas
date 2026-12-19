@@ -1,9 +1,9 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { WandSparkles, X, BookmarkPlus } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useEffect, useState } from "react";
 import { ai } from "@/lib/ai";
 import { library, type Asset } from "@/lib/library";
-import { toAssetUrl } from "@/lib/ipc";
 import { instructions, parseSuggestions, promptRange, retainReferences, type PromptMode } from "@/lib/prompt";
 import { useCanvasStore } from "@/stores/canvas";
 import { useTasks } from "@/stores/tasks";
@@ -141,10 +141,10 @@ export function PromptAssistant({ id, prompt }: { id: string; prompt: string }) 
           {reverse && (
             <div className="flex items-center gap-3">
               {asset && (
-                <img
+                <Thumbnail
                   alt="参考图片"
                   className="size-16 rounded-lg bg-muted object-contain"
-                  src={toAssetUrl(images.find((a) => a.id === asset)?.thumbPath ?? undefined)}
+                  path={images.find((a) => a.id === asset)?.thumbPath ?? undefined}
                 />
               )}
               <select

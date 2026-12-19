@@ -1,10 +1,11 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { listen } from "@tauri-apps/api/event";
-import { FolderOpen, Globe, Image, Music2, Pencil, Plus, Search, Upload, X } from "lucide-react";
+import { FolderOpen, Globe, Image, Music2, Pencil, Plus, Search, Upload, X, ImagePlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CardLibrary } from "@/components/panels/CardLibrary";
 import type { Task } from "@/lib/ai";
-import { importProjectMedia, isDesktopRuntime, pickMediaFiles, toAssetUrl } from "@/lib/ipc";
+import { importProjectMedia, isDesktopRuntime, pickMediaFiles } from "@/lib/ipc";
 import { library, matchesAsset, type Asset } from "@/lib/library";
 import { aspectRatio, createMediaNode, createNode } from "@/lib/node-factory";
 import { editImages } from "@/lib/image-edit";
@@ -23,6 +24,7 @@ const types = { all: "全部", favorite: "收藏", image: "图片", audio: "音�
 export default function AssetsPage() {
   const project = useCanvasStore(s => s.projectId);
   const nodes = useCanvasStore(s => s.nodes);
+  const cover=useCanvasStore(s=>s.cover?.assetId);
   const name = useProjectStore(s => s.activeProjectName);
   const [global, setGlobal] = useState(!project);
   const scope = global ? null : project;
@@ -265,7 +267,7 @@ export default function AssetsPage() {
             }}>
             {a.kind === "text" ? <p className="line-clamp-4 px-4 leading-relaxed break-all whitespace-pre-wrap">{a.content}</p>
               : a.kind === "audio" ? <Music2 className="text-muted-foreground" />
-              : a.thumbPath ? <img draggable={false} src={toAssetUrl(a.thumbPath)} loading="lazy" className="max-h-96 w-full object-contain" alt={a.name} />
+              : a.thumbPath ? <Thumbnail draggable={false} path={a.thumbPath} loading="lazy" className="max-h-96 w-full object-contain" alt={a.name} />
                 : <Image className="text-muted-foreground" />}
             <span className="absolute top-2 left-2 rounded-full bg-media/75 px-2 py-1 text-[10px] text-media-foreground">{types[a.kind]}</span>
             {project && <input type="checkbox" aria-label={`选择 ${a.name}`} checked={chosen.includes(a.id)} disabled={busy}
@@ -284,6 +286,15 @@ export default function AssetsPage() {
                 {project ? "加入画布" : "请先打开项目"}</Button>
               {!global && project && <Button size="icon-xs" variant="ghost" title="复制为全局资产" className="rounded-full" disabled={busy}
                 onClick={() => void perform(async () => { await library.transfer(project, a.id, true); setNotice(`已将「${a.name}」复制到全局资产`); })}><Globe /></Button>}
+              {scope && a.thumbPath && <Button size="icon-xs" variant={cover===a.id?"secondary":"ghost"} title={cover===a.id?"恢复自动封面":"设为项目封面"} aria-pressed={cover===a.id} className="rounded-full" disabled={busy}
+                onClick={()=>void perform(async()=>{
+                  const state=useCanvasStore.getState();
+                  if(state.projectId!==scope)return;
+                  useCanvasStore.setState({cover:cover===a.id?undefined:{assetId:a.id,thumbPath:a.thumbPath!}});
+                  state.scheduleSave();
+                  if(!await state.saveNow())throw Error("项目封面保存失败");
+                  setNotice(cover===a.id?"已恢复自动封面":"已设为项目封面");
+                })}><ImagePlus/></Button>}
               <Button size="icon-xs" variant="ghost" title="编辑名称和标签" className="rounded-full" disabled={busy} onClick={() => {
                 edit(a); page.current?.scrollTo({ top: 0 });
               }}><Pencil /></Button>

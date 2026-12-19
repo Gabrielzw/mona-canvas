@@ -500,12 +500,14 @@ fn local_provider_runs_full_graph() {
     let f = Fixture::new();
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", socket.local_addr().unwrap());
-    let s = Settings {
+    let mut s = Settings {
         base_url: format!("{base}/v1"),
         concurrency: 1,
         ..Default::default()
     };
     let key = Uuid::new_v4().to_string();
+    s.rules.entry(s.video.clone()).or_default().price = Some(1.25);
+    s.rules.entry(s.image.clone()).or_default().price = Some(0.95);
     let db = &f.db;
     db.save_provider(s.clone(), Some(key.clone()), None)
         .unwrap();
@@ -594,7 +596,7 @@ fn local_provider_runs_full_graph() {
                     json!({"task_id":"i1","status":"processing"})
                 }
                 "GET /v1/images/generations/i1" => {
-                    json!({"status":"completed","data":[{"url":format!("{base}/frame")}]})
+                    json!({"status":"completed","usage":{"cost":"0.42","currency":"USD"},"data":[{"url":format!("{base}/frame")}]})
                 }
                 "POST /v1/upload" if content_type == "video/mp4" => {
                     assert_eq!(bytes, b"\0\0\0\x18ftypisom");
@@ -708,6 +710,13 @@ fn local_provider_runs_full_graph() {
         }
     }
     assert_eq!(done, ["llm", "image", "video", "remix"]);
+    let usage = serde_json::to_value(db.usage().unwrap()).unwrap();
+    let rows = usage.as_array().unwrap();
+    assert!(rows
+        .iter()
+        .any(|r| r["actual"] == 0.42 && r["currency"] == "USD" && r["estimate"].is_null()));
+    assert!(rows.iter().any(|r| r["estimate"] == 2.5 && r["count"] == 2));
+    assert!(rows.iter().any(|r| r["unknown"] == 1));
     assert!(queue
         .run_group(&f.project, &["image".into(), "video".into()], true)
         .is_err());
@@ -728,4 +737,42 @@ fn local_provider_runs_full_graph() {
         std::fs::read_to_string(&outputs[3].file_path).unwrap(),
         "海边"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn comparisons_freeze_settings_and_validate_the_entire_request_list() {
+    let f = Fixture::new();
+    let a = Settings::default();
+    let mut b = Settings {
+        id: Uuid::new_v4().to_string(),
+        name: "另一站".into(),
+        base_url: "http://localhost:12345/v1".into(),
+        ..Default::default()
+    };
+    b.rules.entry("B".into()).or_default().ratios = Some(vec!["9:16".into()]);
+    let db = &f.db;
+    for s in [&a, &b] {
+        db.save_provider(s.clone(), Some(Uuid::new_v4().to_string()), None)
+            .unwrap();
+    }
+    let canvas = json!({"schema_version":1,"nodes":[{"id":"n","type":"image","data":{"prompt":"傍晚","size":"16:9","count":4}}],"edges":[]});
+    db.save_project_canvas(&f.project, &canvas.to_string(), "{}", 1, None)
+        .unwrap();
+    db.set_paused(&f.project, true).unwrap();
+    let q = Queue::start(db.clone(), f.paths.clone(), |_| {}).unwrap();
+    let choices = [(a.id.clone(), "A".into()), (b.id.clone(), "B".into())];
+    assert!(q.compare(&f.project, "n", &choices).is_err());
+    assert!(db.tasks(Some(&f.project)).unwrap().is_empty());
+    b.rules.get_mut("B").unwrap().ratios = Some(vec![]);
+    db.save_provider(b.clone(), None, None).unwrap();
+    assert_eq!(q.compare(&f.project, "n", &choices).unwrap(), 2);
+    let tasks = db.tasks(Some(&f.project)).unwrap();
+    assert_eq!(tasks.len(), 2);
+    let job = db.job(&tasks[0].id).unwrap();
+    assert_eq!(job.url(), b.base_url);
+    assert!(job.size.is_empty());
+    assert_eq!(job.prompt.render(&|_| unreachable!()).unwrap(), "傍晚");
+    assert_eq!(db.job(&tasks[1].id).unwrap().size, "16:9");
+    db.save_provider(b, Some(String::new()), None).unwrap();
 }

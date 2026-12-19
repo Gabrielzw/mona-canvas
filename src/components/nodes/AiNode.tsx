@@ -1,3 +1,4 @@
+import { Thumbnail } from "@/components/common/Thumbnail";
 import { useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import { Bot, Check, Grid2X2 } from "lucide-react";
 import { memo, useRef, useState, type CSSProperties } from "react";
@@ -72,7 +73,7 @@ function ImageSlot({ task, output, visible }: { task: Task; output?: Output; vis
           placeImages(task.nodeId,[imageAsset(item,output.thumbPath)],false,screenToFlowPosition({x:e.clientX,y:e.clientY}));
         }
       }} onClick={e => { if (!e.detail) void chooseOutput(output.id); }}>
-      {visible && output.thumbPath && <img src={toAssetUrl(output.thumbPath)} draggable={false} alt={item.title} className="size-full object-contain"/>}
+      {visible && output.thumbPath && <Thumbnail path={output.thumbPath} draggable={false} alt={item.title} className="size-full object-contain"/>}
       <span className="absolute bottom-1 left-1 flex items-center gap-0.5 rounded-full bg-media/80 px-1.5 text-[10px]">{output.active && <Check size={12}/>}{slot}</span>
     </button>
     <MediaTools item={item} />
@@ -110,18 +111,19 @@ export const AiNode = memo(function AiNode({ id, type, data, selected }: NodePro
   const hover = useTasks(s => s.outputs.find(o => o.nodeId === id && o.id === s.hoverId));
   const result = hover ?? history.find(o => o.active);
   const [collapsed, collapse] = useState<string>();
-  const group = task?.batch;
-  const grid = group && (collapsed !== group.id || !result);
+  const group = type==="image" ? task?.batch : null;
+  const slots=group?currentBatch(tasks,task):[];
+  const grid = group && (collapsed === group.id ? !result : collapsed === `grid:${group.id}` || !result || slots.some(t=>t.id===result.id || !t.finishedAt));
   const incoming = useCanvasStore(s => s.edges.some(e => e.target === id));
   const running = task && !task.finishedAt;
   const ratio = aspectRatio(data.size);
-  const status = group && result ? <button className="nodrag flex items-center gap-1 rounded-full bg-accent px-2 py-1" onClick={() => collapse(grid ? group.id : undefined)}>
+  const status = group && result ? <button className="nodrag flex items-center gap-1 rounded-full bg-accent px-2 py-1" onClick={() => collapse(grid ? group.id : `grid:${group.id}`)}>
     <Grid2X2 size={11}/>{grid ? "单图" : "多图"}
   </button> : !running && task?.error ? <span title={taskHint(task.error)} className="text-destructive">{statusLabels[task.status]}</span> : null;
   return <NodeShell id={id} type={type} title={data.title} selected={selected}
     status={<>{type === "video" && <VideoModeBadge id={id} />}{status}</>}>
     {grid ? <>
-      <ImageGrid tasks={currentBatch(tasks,task)} history={history} />
+      <ImageGrid tasks={slots} history={history} />
       {hover && <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl bg-media"><img className="size-full object-contain" alt={data.title} src={toAssetUrl(hover.filePath)}/></div>}
     </> : running && !group && !hover && type !== "llm" ? (
       <div className={result ? "node-preview" : "node-empty"} style={{ aspectRatio: ratio || (type === "video" ? 16 / 9 : 1) }} />

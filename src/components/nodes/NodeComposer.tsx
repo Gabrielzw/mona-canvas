@@ -7,7 +7,7 @@ import { useVideoInputs } from "@/hooks/useVideoInputs";
 import { bounds } from "@/lib/canvas-geometry";
 import { isFrame, isReference, NODE_PORTS, videoModes, type VideoMode } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
-import { useViewer } from "@/stores/preview";
+import { usePreferences,useViewer } from "@/stores/preview";
 import { chooseOutput, runNode, taskAction, useTasks } from "@/stores/tasks";
 import type { AiKind, MonaNode } from "@/types/canvas";
 import { Parameters, Picker, type Generator } from "./Parameters";
@@ -40,21 +40,24 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const batch = latest ? currentBatch(tasks,latest) : [];
   const running = batch.filter(t => !t.finishedAt);
   const failures = batch.filter(t => t.error);
-  const defaults = useTasks(s => s.defaults);
+  const defaults = useTasks(s => s.sites.find(v=>v.id===(data.providerId||"primary")));
   const setup = useTasks(s => s.setupNodeId === id);
   const count = type === "image" ? data.count ?? 1 : 1;
-  const model = data.model.trim() || defaults?.image.trim() || "";
+  const model = data.model.trim() || defaults?.[type].trim() || "";
+  const referenceLimit = defaults?.referenceLimits?.[model] ?? (type==="video"?32:1);
   const limitCount = defaults?.imageLimits[model] ?? 8;
   const [font, setFont] = useState(100);
   const [full, setFull] = useState(false);
   const [manual, setManual] = useState<VideoMode>("文生视频");
   const connected = savedMode !== "文生视频";
   useLayoutEffect(() => { setManual("文生视频"); }, [connected, incoming.length]);
-  const current = preview || connected ? mode : manual;
+  const current = preview || connected ? mode : manual==="首尾帧" && !referenceLimit ? "文生视频" : manual;
   const frames = type === "video" && current === "首尾帧";
   const multi = type === "video" && current === "多参考";
-  const slots = NODE_PORTS[type].filter(p => frames ? isFrame(p.id)
-    : (type !== "video" || multi) && isReference(p.id));
+  const slots = NODE_PORTS[type].filter(p => {
+    if(p.type==="image" && (!referenceLimit || (p.id==="last" && referenceLimit<2)))return false;
+    return frames ? isFrame(p.id) : (type !== "video" || multi) && isReference(p.id);
+  });
   const cards = useTasks(s => s.cards);
   const mentions = cardReferences(node, useCanvasStore(s => s.nodes), useCanvasStore(s => s.edges), cards, defaults);
   const missing = mentions.warning || (count > limitCount ? `当前模型每批最多 ${limitCount} 张，请调整数量`
@@ -129,15 +132,17 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
     {full && <div className="absolute inset-0 z-30 bg-canvas/80" onClick={() => setFull(false)} />}
     <div ref={panel} className="node-composer nowheel nodrag nopan" style={style}
       onKeyDown={e => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
+        if(!e.currentTarget.contains(e.target as Node)) return;
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.nativeEvent.isComposing && usePreferences.getState().generateShortcut) {
           e.preventDefault(); e.stopPropagation(); if (!e.repeat) run(e.shiftKey);
         }
       }}>
       <div className="composer-tools">
         {type === "image" && <span className="mr-2 rounded-full bg-accent px-3 py-1 text-foreground">提示词</span>}
         {type === "llm" && !!history.length && <select title="当前输出" className="max-w-60 truncate rounded-lg bg-muted p-1 font-mono"
-          value={history.find(o => o.active)?.id} onChange={e => void chooseOutput(e.target.value)}>
-          {history.map((o,i) => <option key={o.id} value={o.id}>v{history.length-i} · {new Date(o.createdAt).toLocaleString()} · {o.model}</option>)}
+          value={history.find(o => o.active)?.id??""} onChange={e => void chooseOutput(e.target.value)}>
+          {!history.some(o=>o.active)&&<option disabled value="">选择历史版本</option>}
+          {history.map((o,i) => <option key={o.id} value={o.id}>v{history.length-i} · {new Date(o.createdAt).toLocaleString()} · {o.params.providerName} {o.model}</option>)}
         </select>}
         <button className="ml-auto" title="缩小文字" disabled={font <= 60} onClick={() => setFont(font-10)}><Minus size={14} /></button>
         <span className="w-10 text-center font-mono tabular-nums">{font}%</span>
@@ -163,7 +168,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       {setup && <div className="flex items-center gap-2 text-xs">密钥不可用，请到设置里检查。<OpenSettings /></div>}
       {!setup && !!failures.length && <div className="max-h-28 space-y-2 overflow-auto">
         {failures.map(t => <div key={t.id} className="flex items-start gap-2 text-xs">
-          {t.batch && <span className="shrink-0 rounded-full bg-muted px-2 py-1 font-mono">第 {t.batch.slot+1} 张</span>}
+          {t.batch && <span className="max-w-28 shrink-0 truncate rounded-full bg-muted px-2 py-1 font-mono">{t.batch.comparison?t.model:`第 ${t.batch.slot+1} 张`}</span>}
           <TaskFeedback task={t} />
         </div>)}
       </div>}
@@ -176,7 +181,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       </div>}
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {type === "video" && <Picker title="生成模式" label={current}>
-          {videoModes.map(m => <Popover.Close key={m} className="node-choice" disabled={connected && current !== m} onClick={() => setManual(m)}>{m}</Popover.Close>)}
+          {videoModes.filter(m=>m!=="首尾帧"||referenceLimit||frames).map(m => <Popover.Close key={m} className="node-choice" disabled={connected && current !== m} onClick={() => setManual(m)}>{m}</Popover.Close>)}
           {connected && <p className="px-2 text-xs text-muted-foreground">断开参考素材或首尾帧连线后可切换模式</p>}
         </Picker>}
         <Parameters {...generator} frames={frames} />

@@ -20,6 +20,8 @@ pub struct ExportState(pub(super) Mutex<Option<CancellationToken>>);
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Storyboard {
+    #[serde(default)]
+    preview: bool,
     shots: Vec<Shot>,
     portrait: bool,
     narration: Option<Audio>,
@@ -148,6 +150,15 @@ pub async fn video_duration(
 }
 
 #[tauri::command]
+pub fn release_preview(state: State<'_, AppState>, id: Uuid) -> AppResult<()> {
+    let cache = &state.data_paths.cache_dir;
+    if !super::system::linked(&cache.symlink_metadata()?) {
+        let _ = fs::remove_file(cache.join(format!("preview-{id}.mp4")));
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn cancel_export(state: State<'_, ExportState>) {
     if let Some(token) = state.0.lock().unwrap().as_ref() {
         token.cancel();
@@ -219,6 +230,7 @@ fn render(
                 info,
                 &temp.join(format!("{i}.mov")),
                 board.portrait,
+                board.preview,
                 cancel,
             )
             .map_err(|e| AppError::Ai(format!("镜头 {}：{e}", i + 1)))?;
@@ -226,6 +238,16 @@ fn render(
         progress("拼接视频与音轨".into());
         combine(&temp, count, audio.as_deref(), cancel)?;
         let movie = temp.join("movie.mp4");
+        if board.preview {
+            let name = format!("preview-{id}.mp4");
+            let output = paths.cache_dir.join(&name);
+            fs::rename(movie, &output)?;
+            return Ok(Movie {
+                asset_id: id,
+                name,
+                file_path: output.to_string_lossy().into_owned(),
+            });
+        }
         let cover = temp.join("cover.jpg");
         let poster = ffmpeg::poster(&movie, &cover)
             .ok_or_else(|| AppError::Internal("成片校验失败，请检查素材后重试".into()))?;
@@ -319,6 +341,7 @@ mod tests {
             &["-f", "lavfi", "-i", "sine=frequency=440:duration=0.25"],
         );
         let board = || Storyboard {
+            preview: false,
             shots: vec![
                 Shot {
                     asset_id: vertical.clone(),
@@ -345,6 +368,12 @@ mod tests {
             }),
         };
         let token = CancellationToken::new();
+        let mut preview = board();
+        preview.preview = true;
+        preview.portrait = true;
+        let proxy = render(&paths, &db, &project, preview, &token, |_| {}).unwrap();
+        assert!((inspect(proxy.file_path.as_ref(), &token).unwrap().seconds - 1.5).abs() < 0.05);
+        fs::remove_file(proxy.file_path).unwrap();
         let mut invalid = board();
         invalid.shots[0].end = Some(5.);
         assert!(render(&paths, &db, &project, invalid, &token, |_| {}).is_err());
