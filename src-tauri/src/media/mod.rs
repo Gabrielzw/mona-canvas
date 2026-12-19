@@ -129,7 +129,10 @@ pub fn import_project_media(
     })
 }
 
-fn generate_image_thumbnail(src: &Path, dst: &Path) -> Result<(u32, u32, PathBuf), String> {
+pub(crate) fn generate_image_thumbnail(
+    src: &Path,
+    dst: &Path,
+) -> Result<(u32, u32, PathBuf), String> {
     let img = decode_oriented_image(src)?;
     let (w, h) = (img.width(), img.height());
     let resized = if w > THUMB_MAX_DIM || h > THUMB_MAX_DIM {

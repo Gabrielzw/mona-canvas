@@ -7,6 +7,7 @@ pub mod providers;
 pub mod security;
 mod workspace;
 
+use crate::commands::ai::*;
 use crate::commands::projects::{
     create_project, delete_project, duplicate_project, get_project, import_project_media,
     list_projects, open_project_folder, rename_project, save_asset_thumbnail, save_project_canvas,
@@ -18,7 +19,7 @@ use crate::commands::system::{
 };
 use crate::config::{resolve_data_paths, DataPaths};
 use crate::db::Database;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 pub struct AppState {
@@ -74,10 +75,24 @@ pub fn run() {
                 log::warn!("Failed to write asset protocol probe file: {err}");
             }
 
+            let handle = app.handle().clone();
+            let queue = engine::Queue::start(db.clone(), data_paths.clone(), move |task| {
+                let _ = handle.emit("task-changed", task);
+            })?;
+            app.manage(queue);
             app.manage(AppState { data_paths, db });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_provider,
+            save_provider,
+            test_provider,
+            run_node,
+            list_tasks,
+            cancel_task,
+            retry_task,
+            list_outputs,
+            select_output,
             get_system_info,
             get_settings,
             update_settings,

@@ -285,6 +285,9 @@ fn duplicate_on_disk(
         let new_name = format!("{base}{suffix}");
 
         db.insert_duplicated_project(DuplicatedProject {
+            source_id: &source.id,
+            source_root: &src_root,
+            target_root: &dst_dirs.root,
             id: &new_id,
             name: &new_name,
             cover_path: new_cover.as_deref(),
@@ -341,6 +344,17 @@ mod tests {
             Some(&asset.file_path),
         )
         .unwrap();
+        let output = paths
+            .ensure_project_dirs(&original.id)
+            .unwrap()
+            .outputs
+            .join("scene.txt");
+        fs::write(&output, "海边").unwrap();
+        db.conn.lock().unwrap().execute(
+            "INSERT INTO node_outputs(id,project_id,node_id,type,file_path,text_value,created_at)
+             VALUES ('source-version',?1,'scene','text',?2,'海边','now')",
+            rusqlite::params![original.id,output.to_string_lossy()],
+        ).unwrap();
         let copy = duplicate_on_disk(&db, &paths, &original.id).unwrap();
         assert_eq!(copy.name.chars().count(), 120);
         let assets = db.list_project_assets(&copy.id).unwrap();
@@ -365,6 +379,9 @@ mod tests {
             .is_none());
         db.delete_project(&original.id).unwrap();
         fs::remove_dir_all(paths.project_root(&original.id).unwrap()).unwrap();
+        let versions = db.outputs(&copy.id).unwrap();
+        assert_ne!(versions[0].id, "source-version");
+        assert_eq!(fs::read_to_string(&versions[0].file_path).unwrap(), "海边");
         assert_eq!(fs::read(&new.file_path).unwrap(), b"sample");
         media::save_asset_thumbnail(&paths, &db, &copy.id, &new.id, &fake_jpeg).unwrap();
         db.save_project_viewport(&copy.id, "{\"zoom\":2}").unwrap();

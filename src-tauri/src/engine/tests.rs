@@ -1,0 +1,359 @@
+use super::*;
+use crate::{config::initialize_data_paths, providers::settings::Settings};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use uuid::Uuid;
+
+struct Fixture {
+    paths: DataPaths,
+    db: Database,
+    project: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let paths =
+            initialize_data_paths(std::env::temp_dir().join(format!("mona-ai-{}", Uuid::new_v4())))
+                .unwrap();
+        let db = Database::open(&paths.db_path).unwrap();
+        let project = db.create_project("生成测试").unwrap().id;
+        Self { paths, db, project }
+    }
+
+    fn graph(&self) -> String {
+        json!({"schema_version":1,"nodes":[
+            {"id":"video","type":"video","data":{"title":"成片","prompt":"静态镜头","duration":"5","size":"16:9"}},
+            {"id":"image","type":"image","data":{"title":"首帧","prompt":"绘制 {{input}}","size":"16:9"}},
+            {"id":"text","type":"text","data":{"text":"场景：{{input}}"}},
+            {"id":"llm","type":"llm","data":{"title":"脚本","model":"test-chat","prompt":"写风景","temperature":"0.5"}}
+        ],"edges":[
+            {"source":"llm","target":"text","targetHandle":"in"},
+            {"source":"text","target":"image","targetHandle":"in"},
+            {"source":"image","target":"video","targetHandle":"first"},
+            {"source":"image","target":"video","targetHandle":"last"}
+        ]}).to_string()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self
+            .db
+            .save_provider(Settings::default(), Some(String::new()), None);
+        self.db = Database::open(std::path::Path::new(":memory:")).unwrap();
+        let _ = std::fs::remove_dir_all(&self.paths.data_root);
+    }
+}
+
+#[test]
+fn restart_never_reposts_and_cancel_wins_against_completion() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let plans = graph::plan(&f.graph(), "llm", true, &Settings::default(), &[]).unwrap();
+    assert_eq!(
+        plans.iter().map(|p| p.node.as_str()).collect::<Vec<_>>(),
+        ["llm", "image", "video"]
+    );
+    assert!(graph::plan(&f.graph(), "video", false, &Settings::default(), &[]).is_err());
+    db.enqueue(&f.project, &plans, None).unwrap();
+    assert!(db.enqueue(&f.project, &plans, None).is_err());
+    assert!(db.delete_project(&f.project).is_err());
+    let [a, b, c] = [&plans[0], &plans[1], &plans[2]];
+    db.advance(&a.id, "submitting", 2, None).unwrap();
+    db.advance(&b.id, "polling", 42, Some("remote-1")).unwrap();
+    db.recover().unwrap();
+    assert_eq!(db.task(&a.id).unwrap().status, "failed");
+    assert_eq!(
+        db.task(&b.id).unwrap().external.as_deref(),
+        Some("remote-1")
+    );
+    assert_eq!(db.task(&c.id).unwrap().status, "pending");
+    assert!(matches!(db.readiness(&b.job).unwrap(), Readiness::Blocked));
+    db.stop(&b.id, None, false).unwrap();
+    let cancelled = db.task(&b.id).unwrap();
+    assert!(db.finish(&cancelled, &b.job, "", "", None, None).is_err());
+    assert!(db.outputs(&f.project).unwrap().is_empty());
+    assert!(matches!(db.readiness(&c.job).unwrap(), Readiness::Blocked));
+}
+
+#[test]
+fn version_selection_pins_downstream_inputs_and_retry_resumes_remote() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let plans = graph::plan(&f.graph(), "llm", false, &Settings::default(), &[]).unwrap();
+    db.enqueue(&f.project, &plans, None).unwrap();
+    let a = &plans[0];
+    let mut t = db.task(&a.id).unwrap();
+    db.finish(&t, &a.job, "", "a.txt", None, Some("海边"))
+        .unwrap();
+    let mut latest = graph::plan(&f.graph(), "llm", false, &Settings::default(), &[]).unwrap();
+    db.enqueue(&f.project, &latest, None).unwrap();
+    t = db.task(&latest.remove(0).id).unwrap();
+    db.finish(&t, &a.job, "", "b.txt", None, Some("森林"))
+        .unwrap();
+    db.select_output(&f.project, &a.id).unwrap();
+    let outputs = db.outputs(&f.project).unwrap();
+    assert_eq!(outputs.iter().filter(|o| o.active).count(), 1);
+    let images = graph::plan(&f.graph(), "image", false, &Settings::default(), &outputs).unwrap();
+    db.select_output(&f.project, &t.id).unwrap();
+    let image = &images[0];
+    assert_eq!(
+        image
+            .job
+            .prompt
+            .render(&|id| db.text(&f.project, id))
+            .unwrap(),
+        "绘制 场景：海边"
+    );
+    db.enqueue(&f.project, &images, None).unwrap();
+    db.advance(&image.id, "downloading", 95, Some("img123"))
+        .unwrap();
+    db.stop(&image.id, Some("网络中断"), false).unwrap();
+    let retry = db.retry(&image.id).unwrap();
+    assert_eq!(db.task(&retry).unwrap().external.as_deref(), Some("img123"));
+}
+
+#[cfg(windows)]
+#[test]
+fn recovered_job_polls_without_post_and_cancellation_releases_slot() {
+    let f = Fixture::new();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let s = Settings {
+        base_url: format!("http://{}/v1", socket.local_addr().unwrap()),
+        concurrency: 1,
+        ..Default::default()
+    };
+    f.db.save_provider(s.clone(), Some(Uuid::new_v4().to_string()), None)
+        .unwrap();
+    let graph = json!({"nodes":[
+        {"id":"a","type":"video","data":{"prompt":"A","duration":"5"}},
+        {"id":"b","type":"video","data":{"prompt":"B","duration":"5"}}
+    ],"edges":[]})
+    .to_string();
+    let mut ids = Vec::new();
+    for node in ["a", "b"] {
+        let plans = graph::plan(&graph, node, false, &s, &[]).unwrap();
+        f.db.enqueue(&f.project, &plans, None).unwrap();
+        f.db.advance(&plans[0].id, "polling", 20, Some(node))
+            .unwrap();
+        ids.push(plans[0].id.clone());
+    }
+    let (send, recv) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        for id in ["a", "b"] {
+            let (mut stream, _) = socket.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), format!("GET /v1/videos/{id} HTTP/1.1"));
+            for h in reader.lines() {
+                if h.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let data = if id == "a" {
+                r#"{"status":"running","progress":42}"#
+            } else {
+                r#"{"status":"failed","error":{"message":"参数不符"}}"#
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+                data.len()
+            )
+            .unwrap();
+        }
+    });
+    let q = Queue::start(f.db.clone(), f.paths.clone(), move |t| {
+        let _ = send.send(t);
+    })
+    .unwrap();
+    let mut cancelled = false;
+    loop {
+        let t = recv.recv_timeout(Duration::from_secs(5)).unwrap();
+        if t.node_id == "a" && t.progress == 42 && t.status == "polling" {
+            q.cancel(&ids[0]).unwrap();
+            cancelled = true;
+        }
+        if t.node_id == "b" {
+            assert!(cancelled);
+            if t.finished_at.is_some() {
+                assert_eq!(t.error.as_deref(), Some("参数不符"));
+                assert!(!t.resumable);
+                break;
+            }
+        }
+    }
+    assert_eq!(f.db.task(&ids[0]).unwrap().status, "cancelled");
+    server.join().unwrap();
+    drop(q);
+    assert!(matches!(
+        recv.recv_timeout(Duration::from_secs(2)),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    ));
+}
+
+// Real HTTP, Windows Credential Manager and SQLite, without any paid requests.
+#[cfg(windows)]
+#[test]
+fn local_provider_runs_full_graph() {
+    let f = Fixture::new();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", socket.local_addr().unwrap());
+    let s = Settings {
+        base_url: format!("{base}/v1"),
+        concurrency: 1,
+        ..Default::default()
+    };
+    let key = Uuid::new_v4().to_string();
+    let db = &f.db;
+    db.save_provider(s.clone(), Some(key.clone()), None)
+        .unwrap();
+    let raw: String = db
+        .conn
+        .lock()
+        .unwrap()
+        .query_row("SELECT config_json FROM provider_configs", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(!raw.contains(&key));
+    assert!(db
+        .provider()
+        .unwrap()
+        .key(false, "https://other.invalid/v1", None)
+        .is_err());
+    let server = std::thread::spawn(move || {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 4)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        for expected in [
+            "GET /v1/account",
+            "GET /v1/models",
+            "POST /v1/chat/completions",
+            "POST /v1/images/generations",
+            "GET /v1/images/generations/i1",
+            "GET /frame",
+            "POST /v1/upload",
+            "POST /v1/upload",
+            "POST /v1/videos",
+            "GET /v1/videos/v1",
+            "GET /movie",
+        ] {
+            let (mut stream, _) = socket.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            assert!(request.starts_with(&format!("{expected} ")), "{request}");
+            let mut length = 0;
+            let mut auth = false;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse().unwrap();
+                }
+                if name.eq_ignore_ascii_case("authorization") {
+                    auth = true;
+                    assert!(value.trim() == format!("Bearer {key}"));
+                }
+            }
+            assert_eq!(auth, expected.contains("/v1/"));
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes).unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            let response = match expected {
+                "GET /v1/account" => json!({"balance":1234}),
+                "GET /v1/models" => json!({"data":[{"id":"test-chat"}]}),
+                "POST /v1/chat/completions" => {
+                    assert_eq!(body["messages"][0]["content"], "写风景");
+                    json!({"choices":[{"message":{"content":"海边"}}]})
+                }
+                "POST /v1/images/generations" => {
+                    assert_eq!(body["prompt"], "绘制 场景：海边");
+                    assert_eq!(body["async"], true);
+                    json!({"task_id":"i1","status":"processing"})
+                }
+                "GET /v1/images/generations/i1" => {
+                    json!({"status":"completed","data":[{"url":format!("{base}/frame")}]})
+                }
+                "POST /v1/upload" => {
+                    assert_eq!(bytes, png.get_ref().as_slice());
+                    json!({"url":format!("{base}/input")})
+                }
+                "POST /v1/videos" => {
+                    assert_eq!(body["first_frame_url"], format!("{base}/input"));
+                    assert_eq!(body["last_frame_url"], body["first_frame_url"]);
+                    assert!(body.get("image_url").is_none());
+                    assert_eq!(body["duration"], 5);
+                    json!({"task_id":"v1","status":"queued"})
+                }
+                "GET /v1/videos/v1" => {
+                    json!({"status":"completed","video_url":format!("{base}/movie")})
+                }
+                _ => Value::Null,
+            };
+            let data = match expected {
+                "GET /frame" => png.get_ref().clone(),
+                "GET /movie" => b"\0\0\0\x18ftypisom".to_vec(),
+                _ => serde_json::to_vec(&response).unwrap(),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                data.len()
+            )
+            .unwrap();
+            stream.write_all(&data).unwrap();
+        }
+    });
+    let client = Provider::new(
+        s.clone(),
+        db.provider()
+            .unwrap()
+            .key(false, &s.base_url, None)
+            .unwrap(),
+    )
+    .unwrap();
+    let probe = tauri::async_runtime::block_on(client.probe(false)).unwrap();
+    assert_eq!(serde_json::to_value(probe).unwrap()["balance"], 12.34);
+    db.save_project_canvas(&f.project, &f.graph(), "{}", 1, None)
+        .unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    let queue = Queue::start(db.clone(), f.paths.clone(), move |t| {
+        let _ = send.send(t);
+    })
+    .unwrap();
+    assert_eq!(queue.run(&f.project, "llm", true).unwrap(), 3);
+    let mut done = Vec::new();
+    while done.len() < 3 {
+        let t = recv.recv_timeout(Duration::from_secs(18)).unwrap();
+        assert_ne!(t.status, "failed", "{:?}", t.error);
+        if t.status == "succeeded" {
+            done.push(t.node_id);
+        }
+    }
+    assert_eq!(done, ["llm", "image", "video"]);
+    drop(queue);
+    assert!(matches!(
+        recv.recv_timeout(Duration::from_secs(2)),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    ));
+    server.join().unwrap();
+    let outputs = db.outputs(&f.project).unwrap();
+    assert_eq!(outputs.len(), 3);
+    assert!(outputs
+        .iter()
+        .all(|o| std::path::Path::new(&o.file_path).is_file() && o.active));
+    assert!(std::path::Path::new(outputs[1].thumb_path.as_ref().unwrap()).is_file());
+    assert_eq!(
+        std::fs::read_to_string(&outputs[2].file_path).unwrap(),
+        "海边"
+    );
+}

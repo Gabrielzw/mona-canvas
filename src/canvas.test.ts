@@ -51,6 +51,23 @@ it("rejects cycles, wrong types and connections into media sources", () => {
   expect(connect(b,image).valid).toBe(false);
 });
 
+it("routes quick-add to image inputs and keeps video reference modes exclusive", () => {
+  const image = createNode("image", pos);
+  const other = createNode("imageInput", pos);
+  load("A", [image, other]);
+  state().addConnectedNode(image.id, { id: "out", label: "图片", type: "image", direction: "output" }, "video");
+  const { nodes, edges } = state();
+  const video = nodes[2];
+  expect(edges[0].targetHandle).toBe("reference");
+  const connect = (port: string) => validateConnection(nodes, other.id, "out", video.id, port, edges);
+  expect(connect("first").valid).toBe(false);
+  expect(connect("reference").valid).toBe(false);
+  expect(connect("in").valid).toBe(false);
+  expect(validateConnection(nodes, other.id, "out", video.id, "last", [{ ...edges[0], targetHandle: "first" }]).valid).toBe(true);
+  state().undo();
+  expect(state().nodes).toHaveLength(2);
+});
+
 it("serializes writes, draining changes made while a close/save barrier waits", async () => {
   let release!: (value: string) => void;
   vi.mocked(saveProjectCanvas).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));

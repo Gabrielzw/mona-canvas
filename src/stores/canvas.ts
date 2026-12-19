@@ -17,7 +17,7 @@ import {
 import { groupMembers } from "@/lib/canvas-geometry";
 import { createNode } from "@/lib/node-factory";
 import { saveProjectCanvas, saveProjectViewport } from "@/lib/ipc";
-import { getPortDef, validateConnection } from "@/lib/ports";
+import { arePortsCompatible, NODE_PORTS, validateConnection } from "@/lib/ports";
 import { useProjectStore } from "@/stores/project";
 import type { MonaEdge, MonaNode, MonaNodeType, PortDef, ProjectDetail } from "@/types/canvas";
 
@@ -405,10 +405,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (!anchor) return;
 
     const oppositeDir = anchorPort.direction === "output" ? "input" : "output";
-    const matchingPort = getPortDef(targetType, null, oppositeDir);
+    const matchingPort = NODE_PORTS[targetType].find((p) =>
+      p.direction === oppositeDir && arePortsCompatible(p.type, anchorPort.type));
     if (!matchingPort) return;
 
-    const offsetX = anchorPort.direction === "output" ? 360 : -360;
+    const offsetX = anchorPort.direction === "output" ? 420 : -420;
     const newNode = createNode(targetType, {
       x: anchor.position.x + offsetX,
       y: anchor.position.y,
@@ -423,7 +424,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const deselected = nodes.map((n) => (n.selected ? { ...n, selected: false } : n));
     const nextNodes: MonaNode[] = [...deselected, { ...newNode, selected: true }];
     const check = validateConnection(nextNodes, source, sourceHandle, target, targetHandle, edges);
-    if (!check.valid) return;
+    if (!check.valid) {
+      if (check.reason) get().showToast(check.reason);
+      return;
+    }
     const nextEdges = addEdge<MonaEdge>(
       {
         source,

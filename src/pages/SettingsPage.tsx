@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { ProviderCard } from "@/components/panels/ProviderCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { openDataFolder, scheduleWorkspace, toAssetUrl, writeProbeLog } from "@/lib/ipc";
@@ -76,8 +77,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
               设置与环境诊断
             </h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              主题偏好持久化在本地 SQLite（<code className="font-mono">app_settings</code>）；模型与
-              API Key（Windows 凭据管理器）将在 Phase 2 接入。
+              管理生成模型、外观偏好和本地工作空间。
             </p>
           </div>
           <Button
@@ -92,6 +92,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
           </Button>
         </div>
 
+        <ProviderCard />
         {/* Theme card */}
         <Card className="rounded-2xl border-border bg-card shadow-none">
           <CardHeader>

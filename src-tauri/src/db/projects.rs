@@ -61,6 +61,9 @@ pub struct AssetRecord {
 }
 
 pub struct DuplicatedProject<'a> {
+    pub source_id: &'a str,
+    pub source_root: &'a std::path::Path,
+    pub target_root: &'a std::path::Path,
     pub id: &'a str,
     pub name: &'a str,
     pub cover_path: Option<&'a str>,
@@ -257,6 +260,24 @@ impl Database {
                 ],
             )?;
         }
+        // A copy owns its versions, but never inherits live remote jobs.
+        {
+            let mut query=tx.prepare("SELECT id,file_path,thumb_path FROM node_outputs WHERE project_id=?1 ORDER BY rowid")?;
+            let mut rows = query.query([input.source_id])?;
+            let rewrite = |path: String| {
+                crate::config::rebase_path(&path, input.source_root, input.target_root)
+            };
+            while let Some(row) = rows.next()? {
+                let file = rewrite(row.get(1)?);
+                let thumb = row.get::<_, Option<String>>(2)?.map(rewrite);
+                if !std::path::Path::new(&file).is_file() {
+                    return Err(AppError::Ai("生成结果缺失，请检查源项目后重试".into()));
+                }
+                tx.execute("INSERT INTO node_outputs(id,project_id,node_id,type,file_path,thumb_path,prompt_snapshot,params_json,is_active,created_at,text_value)
+                  SELECT ?1,?2,node_id,type,?3,?4,prompt_snapshot,params_json,is_active,created_at,text_value
+                  FROM node_outputs WHERE id=?5",params![Uuid::new_v4().to_string(),input.id,file,thumb,row.get::<_,String>(0)?])?;
+            }
+        }
         tx.commit()?;
         let (node_count, edge_count) = count_graph_elements(input.canvas_json);
         Ok(ProjectSummary {
@@ -273,6 +294,15 @@ impl Database {
 
     pub fn delete_project(&self, id: &str) -> AppResult<()> {
         let conn = self.conn.lock().expect("database mutex poisoned");
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND finished_at IS NULL)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(AppError::Ai(
+                "此项目还有生成任务，请先取消或等待完成".into(),
+            ));
+        }
         let changed = conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
         if changed == 0 {
             return Err(AppError::NotFound(format!("Project '{id}' not found")));
@@ -363,7 +393,8 @@ impl Database {
     pub fn require_project_video(&self, project_id: &str, asset_id: &str) -> AppResult<()> {
         let conn = self.conn.lock().expect("database mutex poisoned");
         let found: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM assets WHERE id=?1 AND scope='project' AND project_id=?2 AND type='video')",
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE id=?1 AND scope='project' AND project_id=?2 AND type='video'
+               UNION ALL SELECT 1 FROM node_outputs WHERE id=?1 AND project_id=?2 AND type='video')",
             params![asset_id, project_id], |row| row.get(0))?;
         if !found {
             return Err(AppError::NotFound("当前项目中不存在此视频".into()));
@@ -382,7 +413,10 @@ impl Database {
             "UPDATE assets SET thumb_path = ?1 WHERE id = ?2 AND scope = 'project' AND project_id = ?3",
             params![thumb_path, asset_id, project_id],
         )?;
-        if changed == 0 {
+        if changed == 0 && conn.execute(
+            "UPDATE node_outputs SET thumb_path=?1 WHERE id=?2 AND project_id=?3 AND type='video'",
+            params![thumb_path,asset_id,project_id],
+        )? == 0 {
             return Err(AppError::NotFound(format!(
                 "Asset '{asset_id}' not found in project '{project_id}'"
             )));

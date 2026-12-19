@@ -14,6 +14,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, FolderPlus, Loader2, Workflow } from "lucide-react";
 import { useCallback } from "react";
 import { CanvasDock } from "@/components/canvas/CanvasDock";
+import { TaskPanel } from "@/components/panels/TaskPanel";
+import { useTaskEvents } from "@/stores/tasks";
 import { CanvasTopReadout } from "@/components/canvas/CanvasTopReadout";
 import { DropOverlay } from "@/components/canvas/DropOverlay";
 import { edgeTypes } from "@/components/canvas/TypedEdge";
@@ -66,6 +68,7 @@ function CanvasWorkspace() {
   const setViewport = useCanvasStore((s) => s.setViewport);
 
   useCanvasShortcuts();
+  useTaskEvents(projectId);
   const { isDraggingFiles, isImportingFiles } = useCanvasFileDrop();
 
   const isValidConnection = useCallback((connection: Connection | Edge) => {
@@ -84,8 +87,8 @@ function CanvasWorkspace() {
   const minimapNodeColor = useCallback((node: MonaNode) => {
     if (node.type === "note") return "var(--note-border)";
     if (node.type === "group") return "var(--group-border)";
-    if (node.type === "imageInput") return "var(--port-image)";
-    if (node.type === "videoInput") return "var(--port-video)";
+    if (node.type === "imageInput" || node.type === "image") return "var(--port-image)";
+    if (node.type === "videoInput" || node.type === "video") return "var(--port-video)";
     return "var(--muted-foreground)";
   }, []);
 
@@ -169,6 +172,7 @@ function CanvasWorkspace() {
       </ReactFlow>
 
       <CanvasTopReadout />
+      <TaskPanel projectId={projectId} />
 
       {/* Transient floating feedback toast */}
       <AnimatePresence>
@@ -194,7 +198,7 @@ function CanvasWorkspace() {
               画布为空
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              点击底部「+ 节点」添加文本、图片、视频、便签或分组框，或直接从资源管理器拖入本地图片与视频。
+              点击底部「+ 节点」添加提示词和 AI 生成节点，或从资源管理器拖入本地图片与视频。
             </p>
           </div>
         </div>

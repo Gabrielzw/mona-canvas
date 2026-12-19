@@ -1,6 +1,7 @@
 import { useReactFlow } from "@xyflow/react";
 import { useEffect, useRef } from "react";
 import { useCanvasStore, type InteractionMode } from "@/stores/canvas";
+import { runNode } from "@/stores/tasks";
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -33,6 +34,15 @@ export function useCanvasShortcuts() {
         return;
       }
 
+      if (mod && key === "enter" && !e.isComposing && !e.repeat) {
+        e.preventDefault();
+        const store = useCanvasStore.getState();
+        const focused = e.target instanceof Element ? e.target.closest(".react-flow__node")?.getAttribute("data-id") : null;
+        const selected = store.nodes.filter((n) => focused ? n.id === focused : n.selected);
+        if (selected.length === 1) void runNode(selected[0].id, e.shiftKey);
+        else store.showToast("请选中一个生成节点");
+        return;
+      }
       if (isEditableElement(e.target)) return;
 
       const store = useCanvasStore.getState();

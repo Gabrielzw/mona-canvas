@@ -8,6 +8,10 @@ pub const DATA_DIR_NAME: &str = "data";
 
 #[derive(Debug, Error)]
 pub enum AppError {
+    #[error("{0}")]
+    Ai(String),
+    #[error("数据格式无效: {0}")]
+    Json(#[from] serde_json::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Database error: {0}")]
@@ -109,16 +113,36 @@ pub fn resolve_data_paths() -> AppResult<DataPaths> {
                 .unwrap()
                 .join(DATA_DIR_NAME);
             let legacy = exe_dir.join(DATA_DIR_NAME);
-            if !dev.try_exists()? && legacy.join("app.db").is_file() {
-                let source = strip_verbatim_prefix(fs::canonicalize(legacy)?);
-                crate::workspace::copy_workspace(&source, &dev)?;
-            }
-            dev
+            return resolve_dev_paths(dev, legacy);
         }
         None => exe_dir.join(DATA_DIR_NAME),
     };
 
     initialize_data_paths(preferred_root)
+}
+
+fn resolve_dev_paths(dev: PathBuf, legacy: PathBuf) -> AppResult<DataPaths> {
+    if !legacy.join("app.db").is_file() || dev.try_exists()? {
+        return initialize_data_paths(dev);
+    }
+
+    let source = strip_verbatim_prefix(fs::canonicalize(&legacy)?);
+    if source.join("workspace.json").try_exists()? {
+        // A previous workspace switch may point to a newer database elsewhere.
+        return initialize_data_paths(source);
+    }
+    if let Err(err) = crate::workspace::copy_workspace(&source, &dev) {
+        let message = format!(
+            "开发数据迁移失败，继续使用原目录 {}：{err}",
+            source.display()
+        );
+        eprintln!("{message}");
+        is_dir_writable(&source)?;
+        let mut paths = initialize_data_paths(source)?;
+        paths.migration_error = Some(message);
+        return Ok(paths);
+    }
+    initialize_data_paths(dev)
 }
 
 pub(crate) fn initialize_data_paths(preferred_root: PathBuf) -> AppResult<DataPaths> {
@@ -232,6 +256,33 @@ pub struct ProjectDirs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dev_migration_failure_keeps_the_existing_project_and_can_retry() {
+        let root = std::env::temp_dir().join(format!("mona-dev-{}", uuid::Uuid::new_v4()));
+        let legacy = root.join("debug").join("data");
+        let paths = initialize_data_paths(legacy.clone()).unwrap();
+        let original = crate::db::Database::open(&paths.db_path).unwrap();
+        let project = original.create_project("旧项目").unwrap();
+        drop(original);
+
+        // Simulate an unavailable migration destination without altering system permissions.
+        let dev = root.join("unavailable").join("data");
+        let fallback = resolve_dev_paths(dev.clone(), legacy.clone()).unwrap();
+        assert!(fallback.migration_error.is_some());
+        assert_eq!(fallback.db_path, paths.db_path);
+        assert!(!dev.exists());
+
+        fs::create_dir(dev.parent().unwrap()).unwrap();
+        let migrated = resolve_dev_paths(dev.clone(), legacy).unwrap();
+        assert!(migrated.migration_error.is_none());
+        assert_eq!(migrated.db_path, dev.join("app.db"));
+        let db = crate::db::Database::open(&migrated.db_path).unwrap();
+        assert_eq!(db.get_project(&project.id).unwrap().name, "旧项目");
+        assert!(paths.db_path.is_file());
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn creates_data_subdirectories_in_writable_dir() {

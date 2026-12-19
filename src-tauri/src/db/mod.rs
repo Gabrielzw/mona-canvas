@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+const DB_VERSION: i32 = 2;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -136,10 +137,20 @@ impl Database {
         let mut conn = self.conn.lock().expect("database mutex poisoned");
         let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
 
-        if version < 1 {
+        if version < DB_VERSION {
             let tx = conn.transaction()?;
-            tx.execute_batch(MIGRATION_V1)?;
-            tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+            if version < 1 {
+                tx.execute_batch(MIGRATION_V1)?;
+            }
+            tx.execute_batch(
+                "
+                ALTER TABLE node_outputs ADD COLUMN text_value TEXT;
+                CREATE UNIQUE INDEX idx_active_task ON tasks(project_id,node_id)
+                    WHERE finished_at IS NULL;
+                CREATE INDEX idx_output_task ON node_outputs(task_id);
+            ",
+            )?;
+            tx.pragma_update(None, "user_version", DB_VERSION)?;
             tx.commit()?;
         }
 
@@ -214,7 +225,7 @@ mod tests {
         db.migrate().unwrap();
 
         let status = db.status().unwrap();
-        assert_eq!(status.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(status.schema_version, DB_VERSION);
         assert!(status.tables.contains(&"projects".to_string()));
         assert!(status.tables.contains(&"app_settings".to_string()));
         assert!(status.tables.contains(&"provider_configs".to_string()));

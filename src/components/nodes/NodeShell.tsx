@@ -1,5 +1,5 @@
 import { Handle, Position, useConnection } from "@xyflow/react";
-import { Film, Image as ImageIcon, Plus, Trash2, Type } from "lucide-react";
+import { Bot, Clapperboard, Film, Image as ImageIcon, ImagePlus, Plus, Trash2, Type } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { arePortsCompatible, getPortColorVar, getPortDef, NODE_PORTS } from "@/lib/ports";
 import { cn } from "@/lib/utils";
@@ -23,17 +23,16 @@ const QUICK_ADD_CATALOG: { type: MonaNodeType; label: string; icon: typeof Type 
   { type: "text", label: "文本 / 提示词", icon: Type },
   { type: "imageInput", label: "图片输入", icon: ImageIcon },
   { type: "videoInput", label: "视频输入", icon: Film },
+  { type: "llm", label: "文本生成", icon: Bot },
+  { type: "image", label: "图片生成", icon: ImagePlus },
+  { type: "video", label: "视频生成", icon: Clapperboard },
 ];
 
 function getCompatibleQuickTargets(port: PortDef) {
   const neededDir = port.direction === "output" ? "input" : "output";
-  return QUICK_ADD_CATALOG.filter((item) => {
-    const candidate = NODE_PORTS[item.type].find((p) => p.direction === neededDir);
-    if (!candidate) return false;
-    return port.direction === "output"
-      ? arePortsCompatible(port.type, candidate.type)
-      : arePortsCompatible(candidate.type, port.type);
-  });
+  return QUICK_ADD_CATALOG.filter((item) => NODE_PORTS[item.type].some(
+    (p) => p.direction === neededDir && arePortsCompatible(p.type, port.type),
+  ));
 }
 
 /**
@@ -135,7 +134,7 @@ export function NodeShell({
   };
 
   const renderDetachedHandle = (port: PortDef, idx: number, total: number) => {
-    const topPct = total === 1 ? 50 : 30 + (idx * 40) / Math.max(1, total - 1);
+    const topPct = total === 1 ? 50 : 24 + (idx * 60) / (total - 1);
     const isInput = port.direction === "input";
     const connectState = getPortConnectState(port);
     const portColor = getPortColorVar(port.type);
@@ -173,6 +172,7 @@ export function NodeShell({
         )}
       >
         <Plus className="pointer-events-none size-3.5 stroke-[2.2]" />
+        {isInput && total > 1 && <span className="pointer-events-none absolute right-full mr-1.5 whitespace-nowrap rounded-full bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground">{port.label}</span>}
         <span
           aria-hidden="true"
           style={{ backgroundColor: portColor }}
@@ -290,7 +290,7 @@ export function NodeShell({
           ) : (
             <div className="rounded-lg bg-muted/60 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
               拖住此 <span className="font-mono text-foreground">+</span>{" "}
-              直接连向兼容端口（AI 生图/生视频下游节点将在 Phase 2 接入）。
+              直接连向兼容端口。
             </div>
           )}
         </div>

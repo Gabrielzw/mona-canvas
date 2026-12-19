@@ -11,6 +11,16 @@ function makeId(prefix: string): string {
 export function createNode(type: MonaNodeType, position: XYPosition): MonaNode {
   const pos = { x: Math.round(position.x), y: Math.round(position.y) };
   switch (type) {
+    case "llm":
+    case "image":
+    case "video":
+      return {
+        id: makeId(type), type, position: pos, style: { width: 316 },
+        data: {
+          title: { llm: "文本生成", image: "图片生成", video: "视频生成" }[type],
+          model: "", prompt: "", temperature: "0.7", duration: "5", size: type === "video" ? "16:9" : "",
+        },
+      };
     case "text":
       return {
         id: makeId("txt"),

@@ -1,1 +1,281 @@
-//! Workflow DAG engine and async task queue (Phase 2).
+mod files;
+mod graph;
+pub mod store;
+#[cfg(test)]
+mod tests;
+use crate::{
+    config::{AppError, AppResult, DataPaths},
+    db::Database,
+    providers::{ChatProvider, ImageProvider, Kind, Provider, Reply, Request, VideoProvider},
+};
+use graph::{Job, Picture};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use store::{Readiness, Task};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+
+pub struct Queue {
+    #[cfg(windows)]
+    _workspace_lock: std::fs::File,
+    db: Database,
+    paths: DataPaths,
+    notify: Arc<Notify>,
+    running: Mutex<HashMap<String, (String, CancellationToken)>>,
+    publish: Box<dyn Fn(Task) + Send + Sync>,
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        self.notify.notify_one();
+    }
+}
+
+impl Queue {
+    pub fn start(
+        db: Database,
+        paths: DataPaths,
+        publish: impl Fn(Task) + Send + Sync + 'static,
+    ) -> AppResult<Arc<Self>> {
+        // Two desktop processes must not both recover and submit the same queue.
+        #[cfg(windows)]
+        let workspace_lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .share_mode(0)
+                .open(paths.data_root.join("queue.lock"))
+                .map_err(|_| {
+                    AppError::Ai("无法锁定任务队列，请检查工作空间是否已在另一个窗口打开".into())
+                })?
+        };
+        db.recover()?;
+        let notify = Arc::new(Notify::new());
+        let queue = Arc::new(Self {
+            #[cfg(windows)]
+            _workspace_lock: workspace_lock,
+            db,
+            paths,
+            notify: notify.clone(),
+            running: Mutex::default(),
+            publish: Box::new(publish),
+        });
+        let weak = Arc::downgrade(&queue);
+        tauri::async_runtime::spawn(async move {
+            while let Some(q) = weak.upgrade() {
+                let result = q.dispatch();
+                drop(q);
+                if let Err(err) = result {
+                    log::error!("调度失败: {err}");
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                } else {
+                    notify.notified().await;
+                }
+            }
+        });
+        Ok(queue)
+    }
+
+    fn emit(&self, id: &str) {
+        if let Ok(task) = self.db.task(id) {
+            (self.publish)(task);
+        }
+    }
+
+    pub fn run(&self, project: &str, node: &str, downstream: bool) -> AppResult<usize> {
+        let canvas = self.db.get_project(project)?;
+        let saved = self.db.provider()?;
+        let plans = graph::plan(
+            &canvas.canvas_json,
+            node,
+            downstream,
+            &saved.settings,
+            &self.db.outputs(project)?,
+        )?;
+        for chat in [true, false] {
+            if plans.iter().any(|p| (p.job.kind == Kind::Llm) == chat) {
+                saved.key(chat, saved.settings.url(chat), None)?;
+            }
+        }
+        self.db.enqueue(project, &plans, None)?;
+        for p in &plans {
+            self.emit(&p.id);
+        }
+        self.notify.notify_one();
+        Ok(plans.len())
+    }
+
+    pub fn cancel(&self, id: &str) -> AppResult<()> {
+        self.db.stop(id, None, false)?;
+        if let Some((_, token)) = self.running.lock().unwrap().get(id) {
+            token.cancel();
+        }
+        self.emit(id);
+        self.notify.notify_one();
+        Ok(())
+    }
+
+    pub fn retry(&self, id: &str) -> AppResult<()> {
+        let new_id = self.db.retry(id)?;
+        self.emit(&new_id);
+        self.notify.notify_one();
+        Ok(())
+    }
+
+    fn dispatch(self: &Arc<Self>) -> AppResult<()> {
+        let limit = self.db.provider()?.settings.concurrency;
+        for t in self.db.tasks(None)? {
+            let mut active = self.running.lock().unwrap();
+            if active.contains_key(&t.id) {
+                continue;
+            }
+            let job = match self.db.job(&t.id) {
+                Ok(job) => job,
+                Err(_) => {
+                    self.db.stop(&t.id, Some("任务参数损坏"), false)?;
+                    self.emit(&t.id);
+                    continue;
+                }
+            };
+            match self.db.readiness(&job)? {
+                Readiness::Waiting => continue,
+                Readiness::Blocked => {
+                    self.db
+                        .stop(&t.id, Some("上游失败或取消，请从上游重新运行"), false)?;
+                    self.emit(&t.id);
+                    continue;
+                }
+                Readiness::Ready => (),
+            }
+            if active
+                .values()
+                .filter(|(site, _)| site == job.url())
+                .count()
+                >= limit
+            {
+                continue;
+            }
+            let token = CancellationToken::new();
+            active.insert(t.id.clone(), (job.url().into(), token.clone()));
+            let queue = self.clone();
+            tauri::async_runtime::spawn(async move {
+                let result = tokio::select! {
+                    biased;
+                    _ = token.cancelled() => Ok(()),
+                    result = queue.execute(&t, &job) => result,
+                };
+                if let Err(err) = result {
+                    if let Err(e) = queue.db.stop(&t.id, Some(&err.to_string()), false) {
+                        log::error!("任务状态保存失败: {e}");
+                    }
+                }
+                queue.emit(&t.id);
+                queue.running.lock().unwrap().remove(&t.id);
+                queue.notify.notify_one();
+            });
+        }
+        Ok(())
+    }
+
+    async fn picture(
+        &self,
+        p: &Provider,
+        t: &Task,
+        kind: Kind,
+        pic: &Option<Picture>,
+    ) -> AppResult<Option<String>> {
+        let Some(pic) = pic else { return Ok(None) };
+        let path = self.db.picture(&t.project_id, pic)?.canonicalize()?;
+        if !path.starts_with(self.paths.project_root(&t.project_id)?.canonicalize()?) {
+            return Err(AppError::Ai("图片不在当前项目内".into()));
+        }
+        Ok(Some(p.prepare_image(&path, kind).await?))
+    }
+
+    async fn execute(&self, t: &Task, job: &Job) -> AppResult<()> {
+        let saved = self.db.provider()?;
+        let key = saved.key(job.kind == Kind::Llm, job.url(), None)?;
+        let provider = Provider::new(job.settings.clone(), key)?;
+        self.process(t, job, &provider).await
+    }
+
+    async fn process(&self, t: &Task, job: &Job, p: &Provider) -> AppResult<()> {
+        let advance = |status, progress, external: Option<&str>| -> AppResult<()> {
+            self.db.advance(&t.id, status, progress, external)?;
+            self.emit(&t.id);
+            Ok(())
+        };
+        let prompt = job.prompt.render(&|id| self.db.text(&t.project_id, id))?;
+        if prompt.trim().is_empty() {
+            return Err(AppError::Ai("提示词不能为空".into()));
+        }
+        let mut reply = if let Some(id) = &t.external {
+            Reply::Submitted(id.clone())
+        } else {
+            advance("submitting", 2, None)?;
+            let input = Request {
+                model: job.model.clone(),
+                prompt: prompt.clone(),
+                temperature: job.temperature,
+                size: job.size.clone(),
+                duration: job.duration,
+                reference: self.picture(p, t, job.kind, &job.reference).await?,
+                first: self.picture(p, t, job.kind, &job.first).await?,
+                last: self.picture(p, t, job.kind, &job.last).await?,
+            };
+            match job.kind {
+                Kind::Llm => p.chat(&input).await?,
+                Kind::Image => p.image(&input).await?,
+                Kind::Video => p.video(&input).await?,
+            }
+        };
+        if let Reply::Submitted(ref remote) = reply {
+            let mut progress = t.progress.clamp(5, 94);
+            advance("polling", progress, Some(remote))?;
+            let delay = Duration::from_secs(if job.kind == Kind::Video { 9 } else { 5 });
+            let mut failures = 0;
+            let mut immediate = t.external.is_some();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(7200);
+            reply = loop {
+                if tokio::time::Instant::now() > deadline {
+                    return Err(AppError::Ai("轮询超时，可继续查询原任务".into()));
+                }
+                if !immediate {
+                    tokio::time::sleep(delay * (1 + failures)).await;
+                }
+                immediate = false;
+                match p.poll(job.kind, remote).await {
+                    Ok(Reply::Waiting(value)) => {
+                        failures = 0;
+                        progress = progress.max(value);
+                        advance("polling", progress, None)?;
+                    }
+                    Ok(result) => break result,
+                    Err(_) if failures < 3 => failures += 1,
+                    Err(err) => return Err(err),
+                }
+            };
+        }
+        if let Reply::Rejected(reason) = reply {
+            return self.db.stop(&t.id, Some(&reason), true);
+        }
+        advance("downloading", 95, None)?;
+        let dirs = self.paths.ensure_project_dirs(&t.project_id)?;
+        let mut result = files::save(p, dirs, &t.id, job.kind, reply).await?;
+        self.db.finish(
+            t,
+            job,
+            &prompt,
+            &result.path.to_string_lossy(),
+            result.thumb.as_ref().and_then(|v| v.to_str()),
+            result.text.as_deref(),
+        )?;
+        result.committed = true;
+        Ok(())
+    }
+}

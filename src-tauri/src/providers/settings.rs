@@ -1,0 +1,247 @@
+use crate::{
+    config::{AppError, AppResult},
+    db::Database,
+    security,
+};
+use reqwest::Url;
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    pub base_url: String,
+    pub chat_url: String,
+    pub llm: String,
+    pub image: String,
+    pub video: String,
+    pub concurrency: usize,
+    pub jik: bool,
+    pub video_path: String,
+    pub poll_path: String,
+    pub id_field: String,
+    pub status_field: String,
+    pub result_field: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            base_url: "https://gzydjh.top/v1".into(),
+            chat_url: String::new(),
+            llm: String::new(),
+            image: "image-2.5-1K".into(),
+            video: "seedance-2.5-flash-480".into(),
+            concurrency: 2,
+            jik: true,
+            video_path: "videos".into(),
+            poll_path: "videos/{id}".into(),
+            id_field: "/task_id".into(),
+            status_field: "/status".into(),
+            result_field: "/video_url".into(),
+        }
+    }
+}
+
+fn normalize(raw: &str) -> AppResult<String> {
+    let invalid = || {
+        AppError::Ai("请输入 HTTPS 接口根地址（不含账号、查询参数或片段），本机可用 HTTP".into())
+    };
+    let mut url = Url::parse(raw.trim()).map_err(|_| invalid())?;
+    if !valid_origin(&url) || url.query().is_some() || url.fragment().is_some() {
+        return Err(invalid());
+    }
+    if url.path() == "/" {
+        url.set_path("/v1");
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+pub fn valid_origin(url: &Url) -> bool {
+    url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (url.scheme() == "https"
+            || (url.scheme() == "http"
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
+}
+
+impl Settings {
+    pub fn validate(&mut self) -> AppResult<()> {
+        self.base_url = normalize(&self.base_url)?;
+        self.chat_url = if self.chat_url.trim().is_empty() {
+            String::new()
+        } else {
+            normalize(&self.chat_url)?
+        };
+        for path in [&mut self.video_path, &mut self.poll_path] {
+            *path = path.trim().trim_start_matches('/').to_string();
+            if path.is_empty()
+                || path.contains("..")
+                || !path
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/_-.{}".contains(c))
+            {
+                return Err(AppError::Ai("视频端点必须是相对路径".into()));
+            }
+        }
+        if !(1..=8).contains(&self.concurrency)
+            || !self.poll_path.contains("{id}")
+            || [&self.id_field, &self.status_field, &self.result_field]
+                .iter()
+                .any(|p| !p.starts_with('/'))
+        {
+            return Err(AppError::Ai(
+                "并发范围 1–8，轮询路径需包含 {id}，响应字段使用 / 开头的 JSON Pointer".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub fn url(&self, chat: bool) -> &str {
+        if chat && !self.chat_url.is_empty() {
+            &self.chat_url
+        } else {
+            &self.base_url
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Saved {
+    pub settings: Settings,
+    key_ref: String,
+    chat_ref: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicSettings {
+    settings: Settings,
+    has_key: bool,
+    has_chat_key: bool,
+}
+
+impl Saved {
+    pub fn public(&self) -> AppResult<PublicSettings> {
+        Ok(PublicSettings {
+            settings: self.settings.clone(),
+            has_key: security::read(&self.key_ref)?.is_some(),
+            has_chat_key: security::read(&self.chat_ref)?.is_some(),
+        })
+    }
+    pub fn key(&self, chat: bool, url: &str, draft: Option<&str>) -> AppResult<String> {
+        if let Some(key) = draft.map(str::trim).filter(|k| !k.is_empty()) {
+            return Ok(key.into());
+        }
+        let separate = chat && !self.settings.chat_url.is_empty();
+        if url == self.settings.url(chat) {
+            if let Some(key) = security::read(if separate {
+                &self.chat_ref
+            } else {
+                &self.key_ref
+            })? {
+                return Ok(key);
+            }
+        }
+        Err(AppError::Ai("请在设置中为此地址填写 API Key".into()))
+    }
+}
+
+fn load(conn: &rusqlite::Connection) -> AppResult<Saved> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT config_json FROM provider_configs WHERE id='primary'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match raw {
+        Some(text) => serde_json::from_str(&text)?,
+        None => Saved::default(),
+    })
+}
+
+impl Database {
+    pub fn provider(&self) -> AppResult<Saved> {
+        load(&self.conn.lock().unwrap())
+    }
+
+    // None keeps the credential for an unchanged URL; an empty string explicitly removes it.
+    pub fn save_provider(
+        &self,
+        mut settings: Settings,
+        key: Option<String>,
+        chat_key: Option<String>,
+    ) -> AppResult<PublicSettings> {
+        settings.validate()?;
+        let conn = self.conn.lock().unwrap();
+        let old = load(&conn)?;
+        let mut created = Vec::new();
+        let mut replace =
+            |previous: &str, changed: bool, value: Option<String>| -> AppResult<String> {
+                match value {
+                    None if !changed => Ok(previous.to_owned()),
+                    Some(k) if !k.trim().is_empty() => {
+                        if k.trim().chars().any(char::is_whitespace) {
+                            return Err(AppError::Ai("密钥不能包含空白字符".into()));
+                        }
+                        let id = Uuid::new_v4().to_string();
+                        security::write(&id, k.trim())?;
+                        created.push(id.clone());
+                        Ok(id)
+                    }
+                    _ => Ok(String::new()),
+                }
+            };
+        let result = (|| {
+            let key_ref = replace(
+                &old.key_ref,
+                old.settings.base_url != settings.base_url,
+                key,
+            )?;
+            let chat_ref = if settings.chat_url.is_empty() {
+                String::new()
+            } else {
+                replace(
+                    &old.chat_ref,
+                    old.settings.chat_url != settings.chat_url,
+                    chat_key,
+                )?
+            };
+            let saved = Saved {
+                settings,
+                key_ref,
+                chat_ref,
+            };
+            let s = &saved.settings;
+            conn.execute(
+                "INSERT OR REPLACE INTO provider_configs
+              (id,name,kind,adapter_type,base_url,default_model,config_json,updated_at)
+              VALUES ('primary','AI','image',?1,?2,?3,?4,?5)",
+                params![
+                    if s.jik { "jik" } else { "compatible" },
+                    s.base_url,
+                    s.image,
+                    serde_json::to_string(&saved)?,
+                    chrono::Utc::now().to_rfc3339()
+                ],
+            )?;
+            Ok::<_, AppError>(saved)
+        })();
+        let saved = result.inspect_err(|_| {
+            for id in &created {
+                let _ = security::remove(id);
+            }
+        })?;
+        for (prev, next) in [
+            (&old.key_ref, &saved.key_ref),
+            (&old.chat_ref, &saved.chat_ref),
+        ] {
+            if prev != next {
+                security::remove(prev)?;
+            }
+        }
+        saved.public()
+    }
+}

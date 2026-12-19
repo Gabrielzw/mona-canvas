@@ -1,6 +1,17 @@
 import type { MonaEdge, MonaNode, MonaNodeType, PortDef, PortType } from "@/types/canvas";
 
+const prompt: PortDef = { id: "in", label: "提示词", type: "text", direction: "input" };
+const reference: PortDef = { id: "reference", label: "参考图", type: "image", direction: "input" };
+
 export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
+  llm: [prompt, reference, { id: "out", label: "文本", type: "text", direction: "output" }],
+  image: [prompt, reference, { id: "out", label: "图片", type: "image", direction: "output" }],
+  video: [
+    prompt, reference,
+    { id: "first", label: "首帧", type: "image", direction: "input" },
+    { id: "last", label: "尾帧", type: "image", direction: "input" },
+    { id: "out", label: "视频", type: "video", direction: "output" },
+  ],
   text: [
     { id: "in", label: "text", type: "text", direction: "input" },
     { id: "out", label: "text", type: "text", direction: "output" },
@@ -65,6 +76,17 @@ export function validateConnection(
       valid: false,
       reason: `端口类型不兼容：${outPort.type} → ${inPort.type}`,
     };
+  }
+
+  if (inPort.type === "image") {
+    const connected = existingEdges.filter((edge) => edge.target === targetId);
+    if (connected.some((edge) => edge.targetHandle === inPort.id)) {
+      return { valid: false, reason: "此图片端口已有连线，请先断开" };
+    }
+    if (targetNode.type === "video" && connected.some(({ targetHandle }) =>
+      targetHandle && targetHandle !== "in" && (targetHandle === "reference") !== (inPort.id === "reference"))) {
+      return { valid: false, reason: "参考图与首尾帧不能同时使用" };
+    }
   }
 
   const resolvedType: PortType =

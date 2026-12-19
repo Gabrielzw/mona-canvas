@@ -1,0 +1,288 @@
+use super::graph::{Job, Picture, Plan};
+use crate::{
+    config::{AppError, AppResult},
+    db::Database,
+    providers::Kind,
+};
+use chrono::Utc;
+use rusqlite::{params, OptionalExtension, Row};
+use serde::Serialize;
+use std::path::PathBuf;
+use uuid::Uuid;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub project_id: String,
+    pub node_id: String,
+    pub status: String,
+    pub progress: u8,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+    pub model: String,
+    pub title: String,
+    pub kind: String,
+    #[serde(skip)]
+    pub external: Option<String>,
+    pub resumable: bool,
+}
+
+const SELECT: &str =
+    "SELECT id,project_id,node_id,status,progress,error_msg,created_at,finished_at,model,
+    json_extract(input_json,'$.title'), task_type,external_task_id FROM tasks";
+fn task(row: &Row) -> rusqlite::Result<Task> {
+    let external: Option<String> = row.get(11)?;
+    Ok(Task {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        node_id: row.get(2)?,
+        status: row.get(3)?,
+        progress: row.get::<_, f64>(4)? as u8,
+        error: row.get(5)?,
+        created_at: row.get(6)?,
+        finished_at: row.get(7)?,
+        model: row.get(8)?,
+        title: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+        kind: row.get(10)?,
+        resumable: external.is_some(),
+        external,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Output {
+    pub id: String,
+    pub node_id: String,
+    pub active: bool,
+    pub file_path: String,
+    pub thumb_path: Option<String>,
+    pub text: Option<String>,
+    pub created_at: String,
+    pub model: String,
+}
+
+pub enum Readiness {
+    Ready,
+    Waiting,
+    Blocked,
+}
+
+impl Database {
+    pub fn tasks(&self, project: Option<&str>) -> AppResult<Vec<Task>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "{SELECT} WHERE {0} ORDER BY rowid {1}",
+            if project.is_some() {
+                "project_id=?1"
+            } else {
+                "finished_at IS NULL"
+            },
+            if project.is_some() { "DESC" } else { "ASC" }
+        ))?;
+        let result = stmt
+            .query_map(rusqlite::params_from_iter(project), task)?
+            .collect::<Result<_, _>>()?;
+        Ok(result)
+    }
+
+    pub fn task(&self, id: &str) -> AppResult<Task> {
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(&format!("{SELECT} WHERE id=?1"), [id], task)?)
+    }
+
+    pub fn job(&self, id: &str) -> AppResult<Job> {
+        let raw: String = self.conn.lock().unwrap().query_row(
+            "SELECT input_json FROM tasks WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    pub fn enqueue(&self, project: &str, plans: &[Plan], resume: Option<&str>) -> AppResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for p in plans {
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND node_id=?2 AND finished_at IS NULL)",
+                params![project,p.node],|r|r.get::<_,bool>(0))? {return Err(AppError::Ai("节点已有任务，请等待完成或先取消".into()));}
+            tx.execute("INSERT INTO tasks(id,project_id,node_id,provider,model,task_type,status,input_json,created_at,external_task_id)
+                VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,?9)",params![p.id,project,p.node,p.job.url(),p.job.model,p.job.kind.name(),serde_json::to_string(&p.job)?,Utc::now().to_rfc3339(),resume])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn retry(&self, id: &str) -> AppResult<String> {
+        let t = self.task(id)?;
+        if t.status != "failed" && t.status != "cancelled" {
+            return Err(AppError::Ai("仅可重试失败或已取消的任务".into()));
+        }
+        let mut job = self.job(id)?;
+        if !matches!(self.readiness(&job)?, Readiness::Ready) {
+            return Err(AppError::Ai("请从失败的上游节点重新运行下游".into()));
+        }
+        let current = self.provider()?.settings;
+        if current.url(job.kind == Kind::Llm) != job.url() {
+            return Err(AppError::Ai(
+                "服务地址已更改，请切回原站点重试，或在画布上重新运行".into(),
+            ));
+        }
+        if t.external.is_none() {
+            job.settings = current;
+        }
+        let id = Uuid::new_v4().to_string();
+        self.enqueue(
+            &t.project_id,
+            &[Plan {
+                id: id.clone(),
+                node: t.node_id,
+                job,
+            }],
+            t.external.as_deref(),
+        )?;
+        Ok(id)
+    }
+
+    pub fn readiness(&self, job: &Job) -> AppResult<Readiness> {
+        let conn = self.conn.lock().unwrap();
+        let mut waiting = false;
+        for id in &job.dependencies {
+            let status: String =
+                conn.query_row("SELECT status FROM tasks WHERE id=?1", [id], |r| r.get(0))?;
+            match status.as_str() {
+                "succeeded" => (),
+                "failed" | "cancelled" => return Ok(Readiness::Blocked),
+                _ => waiting = true,
+            }
+        }
+        Ok(if waiting {
+            Readiness::Waiting
+        } else {
+            Readiness::Ready
+        })
+    }
+
+    pub fn recover(&self) -> AppResult<()> {
+        // Never repeat a possibly billed POST if the process died before the ID was committed.
+        self.conn.lock().unwrap().execute(
+            "UPDATE tasks SET status='failed',finished_at=?1,
+          error_msg='上次请求中断，未取得可恢复的任务编号。请先核对服务商记录，重试可能再次计费。'
+          WHERE finished_at IS NULL AND status!='pending' AND external_task_id IS NULL",
+            [Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn advance(
+        &self,
+        id: &str,
+        status: &str,
+        progress: u8,
+        external: Option<&str>,
+    ) -> AppResult<()> {
+        let changed = self.conn.lock().unwrap().execute(
+            "UPDATE tasks SET status=?2, progress=?3,external_task_id=COALESCE(?4,external_task_id)
+             WHERE id=?1 AND finished_at IS NULL",
+            params![id, status, progress, external],
+        )?;
+        if changed == 0 {
+            return Err(AppError::Ai("任务已停止".into()));
+        }
+        Ok(())
+    }
+
+    pub fn stop(&self, id: &str, error: Option<&str>, rejected: bool) -> AppResult<()> {
+        self.conn.lock().unwrap().execute("UPDATE tasks SET status=?2,error_msg=?3,finished_at=?4,
+            external_task_id=CASE WHEN ?5 THEN NULL ELSE external_task_id END WHERE id=?1 AND finished_at IS NULL",
+            params![id,if error.is_some(){"failed"}else{"cancelled"},error,Utc::now().to_rfc3339(),rejected])?;
+        Ok(())
+    }
+
+    pub fn finish(
+        &self,
+        t: &Task,
+        job: &Job,
+        prompt: &str,
+        path: &str,
+        thumb: Option<&str>,
+        text: Option<&str>,
+    ) -> AppResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let now = Utc::now().to_rfc3339();
+        if tx.execute("UPDATE tasks SET status='succeeded',progress=100,output_path=?2,finished_at=?3 WHERE id=?1 AND finished_at IS NULL",params![t.id,path,now])?==0 {
+            return Err(AppError::Ai("任务已停止".into()));
+        }
+        tx.execute("UPDATE node_outputs SET is_active=0 WHERE project_id=?1 AND node_id=?2 AND is_active=1",params![t.project_id,t.node_id])?;
+        let snapshot = serde_json::json!({"model":job.model,"temperature":job.temperature,"duration":job.duration,"size":job.size});
+        tx.execute("INSERT INTO node_outputs(id,project_id,node_id,task_id,type,file_path,thumb_path,prompt_snapshot,params_json,created_at,text_value)
+            VALUES(?1,?2,?3,?1,?4,?5,?6,?7,?8,?9,?10)",params![t.id,t.project_id,t.node_id,if job.kind==Kind::Llm {"text"}else{job.kind.name()},path,thumb,prompt,snapshot.to_string(),now,text])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn outputs(&self, project: &str) -> AppResult<Vec<Output>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt=conn.prepare("SELECT id,node_id,is_active,file_path,thumb_path,text_value,created_at,json_extract(params_json,'$.model')
+            FROM node_outputs WHERE project_id=?1 ORDER BY rowid DESC")?;
+        let rows = stmt
+            .query_map([project], |r| {
+                Ok(Output {
+                    id: r.get(0)?,
+                    node_id: r.get(1)?,
+                    active: r.get(2)?,
+                    file_path: r.get(3)?,
+                    thumb_path: r.get(4)?,
+                    text: r.get(5)?,
+                    created_at: r.get(6)?,
+                    model: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn select_output(&self, project: &str, id: &str) -> AppResult<()> {
+        let changed=self.conn.lock().unwrap().execute("UPDATE node_outputs SET is_active=(id=?2)
+            WHERE project_id=?1 AND node_id=(SELECT node_id FROM node_outputs WHERE project_id=?1 AND id=?2)",params![project,id])?;
+        if changed == 0 {
+            return Err(AppError::Ai("版本不存在".into()));
+        }
+        Ok(())
+    }
+
+    pub fn text(&self, project: &str, id: &str) -> AppResult<String> {
+        Ok(self.conn.lock().unwrap().query_row(
+            "SELECT text_value FROM node_outputs WHERE project_id=?1 AND id=?2 AND type='text'",
+            params![project, id],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn picture(&self, project: &str, pic: &Picture) -> AppResult<PathBuf> {
+        let (table, id) = match pic {
+            Picture::Asset(id) => ("assets", id),
+            Picture::Output(id) => ("node_outputs", id),
+        };
+        let path: Option<String> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                &format!(
+                    "SELECT file_path FROM {table} WHERE project_id=?1 AND id=?2 AND type='image'"
+                ),
+                params![project, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        path.map(PathBuf::from)
+            .ok_or_else(|| AppError::Ai("找不到当前项目中的参考图".into()))
+    }
+}

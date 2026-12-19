@@ -35,7 +35,8 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      ignored: ["**/src-tauri/**", "**/data/**"],
+      // Watching a new staging folder can block its final rename on Windows.
+      ignored: ["**/src-tauri/**", "**/data/**", /(?:^|[\\/])\.mona-copy-[^\\/]+(?:[\\/]|$)/],
     },
   },
 });

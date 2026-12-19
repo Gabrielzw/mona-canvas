@@ -1,0 +1,315 @@
+use super::store::Output;
+use crate::{
+    config::{AppError, AppResult},
+    providers::{settings::Settings, Kind},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+struct Graph {
+    nodes: Vec<Node>,
+    edges: Vec<Edge>,
+}
+#[derive(Deserialize)]
+struct Node {
+    id: String,
+    #[serde(rename = "type")]
+    ty: String,
+    data: Value,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Edge {
+    source: String,
+    target: String,
+    target_handle: Option<String>,
+    source_handle: Option<String>,
+}
+
+impl Node {
+    fn kind(&self) -> Option<Kind> {
+        match self.ty.as_str() {
+            "llm" => Some(Kind::Llm),
+            "image" => Some(Kind::Image),
+            "video" => Some(Kind::Video),
+            _ => None,
+        }
+    }
+    fn string(&self, k: &str) -> &str {
+        self.data[k].as_str().unwrap_or("").trim()
+    }
+}
+
+// Use immutable output IDs (the producing task's ID), never "latest" at dispatch.
+#[derive(Serialize, Deserialize, Clone)]
+pub enum Picture {
+    Asset(String),
+    Output(String),
+}
+#[derive(Serialize, Deserialize, Clone)]
+pub enum Text {
+    Result(String),
+    Template(String, Vec<Text>),
+}
+
+impl Text {
+    pub fn render(&self, read: &impl Fn(&str) -> AppResult<String>) -> AppResult<String> {
+        match self {
+            Self::Result(id) => read(id),
+            Self::Template(template, inputs) => {
+                let mut lines = Vec::new();
+                for item in inputs {
+                    lines.push(item.render(read)?);
+                }
+                let input = lines.join("\n");
+                let count = template.matches("{{input}}").count();
+                if template.len() + input.len().saturating_mul(count.max(1)) > 1024 * 1024 {
+                    return Err(AppError::Ai("拼接后的提示词超过 1 MB".into()));
+                }
+                Ok(if count > 0 {
+                    template.replace("{{input}}", &input)
+                } else {
+                    format!("{input}\n{template}").trim().to_owned()
+                })
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Job {
+    pub settings: Settings,
+    pub kind: Kind,
+    pub model: String,
+    pub title: String,
+    pub prompt: Text,
+    pub temperature: f64,
+    pub size: String,
+    pub duration: u32,
+    pub reference: Option<Picture>,
+    pub first: Option<Picture>,
+    pub last: Option<Picture>,
+    pub dependencies: Vec<String>,
+}
+
+impl Job {
+    pub fn url(&self) -> &str {
+        self.settings.url(self.kind == Kind::Llm)
+    }
+}
+
+pub struct Plan {
+    pub id: String,
+    pub node: String,
+    pub job: Job,
+}
+
+struct Planner<'a> {
+    nodes: HashMap<&'a str, &'a Node>,
+    incoming: HashMap<&'a str, Vec<&'a Edge>>,
+    outputs: HashMap<&'a str, &'a str>,
+    scheduled: HashMap<&'a str, String>,
+    dependencies: Vec<String>,
+    remaining: usize,
+}
+
+impl<'a> Planner<'a> {
+    fn result(&mut self, node: &Node) -> AppResult<String> {
+        if let Some(id) = self.scheduled.get(node.id.as_str()) {
+            if !self.dependencies.contains(id) {
+                self.dependencies.push(id.clone());
+            }
+            return Ok(id.clone());
+        }
+        self.outputs
+            .get(node.id.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| AppError::Ai(format!("请先运行上游节点「{}」", node.string("title"))))
+    }
+    fn text(&mut self, node: &Node, depth: usize) -> AppResult<Text> {
+        if depth > 40 || self.remaining == 0 {
+            return Err(AppError::Ai("文本连线过深或存在循环".into()));
+        }
+        self.remaining -= 1;
+        if depth > 0 && node.ty == "llm" {
+            return Ok(Text::Result(self.result(node)?));
+        }
+        if depth > 0 && node.ty != "text" {
+            return Err(AppError::Ai("提示词输入必须是文本".into()));
+        }
+        let mut inputs = Vec::new();
+        for edge in self
+            .incoming
+            .get(node.id.as_str())
+            .cloned()
+            .unwrap_or_default()
+        {
+            if edge.target_handle.as_deref().unwrap_or("in") == "in" {
+                let src = self.nodes[edge.source.as_str()];
+                inputs.push(self.text(src, depth + 1)?);
+            }
+        }
+        let template = node
+            .string(if node.ty == "text" { "text" } else { "prompt" })
+            .replace("{{ input }}", "{{input}}");
+        Ok(Text::Template(template, inputs))
+    }
+
+    fn job(&mut self, node: &Node, kind: Kind, s: &Settings) -> AppResult<Job> {
+        let invalid = |msg: &str| AppError::Ai(format!("「{}」{msg}", node.string("title")));
+        let mut model = node.string("model");
+        if model.is_empty() {
+            model = match kind {
+                Kind::Llm => &s.llm,
+                Kind::Image => &s.image,
+                Kind::Video => &s.video,
+            }
+            .trim();
+        }
+        if model.is_empty() {
+            return Err(invalid("请填写模型名或设置默认模型"));
+        }
+        let prompt = self.text(node, 0)?;
+        if prompt.render(&|_| Ok("上游文本".into()))?.trim().is_empty() {
+            return Err(invalid("请填写提示词或连接文本"));
+        }
+        let mut reference = None;
+        let mut first = None;
+        let mut last = None;
+        for edge in self
+            .incoming
+            .get(node.id.as_str())
+            .cloned()
+            .unwrap_or_default()
+        {
+            let slot = match edge.target_handle.as_deref().unwrap_or("in") {
+                "in" => continue,
+                "reference" => &mut reference,
+                "first" if kind == Kind::Video => &mut first,
+                "last" if kind == Kind::Video => &mut last,
+                _ => return Err(invalid("输入端口无效")),
+            };
+            if slot.is_some() {
+                return Err(invalid("每个图片端口只能连接一张图片"));
+            }
+            let src = self.nodes[edge.source.as_str()];
+            *slot = Some(match src.ty.as_str() {
+                "image" => Picture::Output(self.result(src)?),
+                "imageInput" if !src.string("assetId").is_empty() => {
+                    Picture::Asset(src.string("assetId").into())
+                }
+                _ => return Err(invalid("请连接有效图片")),
+            });
+        }
+        if last.is_some() && first.is_none() {
+            return Err(invalid("尾帧需要配合首帧使用"));
+        }
+        if first.is_some() && reference.is_some() {
+            return Err(invalid("参考图与首尾帧不能同时使用"));
+        }
+        let duration = node.string("duration").parse().unwrap_or(0);
+        let temperature = node.string("temperature").parse().unwrap_or(-1.);
+        if kind == Kind::Video && !(1..=60).contains(&duration) {
+            return Err(invalid("时长应为 1–60 秒的整数"));
+        }
+        if kind == Kind::Llm && !(0.0..=2.0).contains(&temperature) {
+            return Err(invalid("温度范围为 0–2"));
+        }
+        Ok(Job {
+            settings: s.clone(),
+            kind,
+            model: model.into(),
+            title: node.string("title").into(),
+            prompt,
+            temperature,
+            size: node.string("size").into(),
+            duration,
+            reference,
+            first,
+            last,
+            dependencies: std::mem::take(&mut self.dependencies),
+        })
+    }
+}
+
+pub fn plan(
+    raw: &str,
+    start: &str,
+    downstream: bool,
+    settings: &Settings,
+    outputs: &[Output],
+) -> AppResult<Vec<Plan>> {
+    let graph: Graph = serde_json::from_str(raw)?;
+    let nodes: HashMap<_, _> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    if nodes.len() != graph.nodes.len() || !nodes.contains_key(start) {
+        return Err(AppError::Ai("节点不存在或编号重复".into()));
+    }
+    let mut incoming = HashMap::<_, Vec<_>>::new();
+    let mut outgoing = HashMap::<_, Vec<_>>::new();
+    for e in &graph.edges {
+        if !nodes.contains_key(e.source.as_str())
+            || !nodes.contains_key(e.target.as_str())
+            || e.source_handle.as_deref().unwrap_or("out") != "out"
+        {
+            return Err(AppError::Ai("画布连线无效".into()));
+        }
+        incoming.entry(e.target.as_str()).or_default().push(e);
+        outgoing
+            .entry(e.source.as_str())
+            .or_default()
+            .push(e.target.as_str());
+    }
+    let mut scope = HashSet::new();
+    let mut stack = vec![start];
+    while let Some(id) = stack.pop() {
+        if scope.insert(id) && downstream {
+            stack.extend(outgoing.get(id).into_iter().flatten().copied());
+        }
+    }
+    let scheduled = graph
+        .nodes
+        .iter()
+        .filter(|n| scope.contains(n.id.as_str()) && n.kind().is_some())
+        .map(|n| (n.id.as_str(), Uuid::new_v4().to_string()))
+        .collect();
+    let mut planner = Planner {
+        nodes,
+        incoming,
+        scheduled,
+        outputs: outputs
+            .iter()
+            .filter(|o| o.active)
+            .map(|o| (o.node_id.as_str(), o.id.as_str()))
+            .collect(),
+        dependencies: vec![],
+        remaining: 4096,
+    };
+    let mut plans = Vec::new();
+    for node in &graph.nodes {
+        if let Some(id) = planner.scheduled.get(node.id.as_str()).cloned() {
+            plans.push(Plan {
+                id,
+                node: node.id.clone(),
+                job: planner.job(node, node.kind().unwrap(), settings)?,
+            });
+        }
+    }
+    if plans.is_empty() {
+        return Err(AppError::Ai("没有可运行的生成节点".into()));
+    }
+    let mut ordered = Vec::new();
+    let mut ready = HashSet::new();
+    while !plans.is_empty() {
+        let i = plans
+            .iter()
+            .position(|p| p.job.dependencies.iter().all(|id| ready.contains(id)))
+            .ok_or_else(|| AppError::Ai("不能运行循环连线".into()))?;
+        let p = plans.remove(i);
+        ready.insert(p.id.clone());
+        ordered.push(p);
+    }
+    Ok(ordered)
+}

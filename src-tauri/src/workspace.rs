@@ -98,24 +98,53 @@ pub fn resolve(base: &Path) -> AppResult<(PathBuf, Option<String>)> {
 pub fn copy_workspace(src: &Path, dst: &Path) -> AppResult<()> {
     validate_target(src, dst)?;
     let staging = dst.with_file_name(format!(".mona-copy-{}", Uuid::new_v4()));
-    fs::create_dir(&staging)?;
+    fs::create_dir(&staging).map_err(|e| {
+        AppError::Internal(format!("创建迁移临时目录 {} 失败：{e}", staging.display()))
+    })?;
     let result = (|| {
         for dir in ["assets", "projects", "templates", "logs", "cache"] {
-            copy_dir_recursive(&src.join(dir), &staging.join(dir))?;
+            copy_dir_recursive(&src.join(dir), &staging.join(dir)).map_err(|e| {
+                AppError::Internal(format!(
+                    "复制 {} 到 {} 失败：{e}",
+                    src.join(dir).display(),
+                    staging.display()
+                ))
+            })?;
         }
         // VACUUM INTO includes committed WAL changes without copying live SQLite sidecars.
         let snapshot = staging.join("app.db");
         let source =
             Connection::open_with_flags(src.join("app.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         source.execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()])?;
+        drop(source);
         rebase_database(&snapshot, src, dst)?;
-        fs::rename(&staging, dst)?;
+        publish_workspace(&staging, dst).map_err(|e| {
+            AppError::Internal(format!(
+                "将迁移临时目录 {} 重命名为 {} 失败：{e}",
+                staging.display(),
+                dst.display()
+            ))
+        })?;
         Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
     result
+}
+
+fn publish_workspace(staging: &Path, dst: &Path) -> std::io::Result<()> {
+    // Indexers and directory watchers can briefly hold handles without FILE_SHARE_DELETE.
+    #[cfg(windows)]
+    for delay_ms in [40, 100, 250, 500] {
+        match fs::rename(staging, dst) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) && !dst.try_exists()? => {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            result => return result,
+        }
+    }
+    fs::rename(staging, dst)
 }
 
 fn rebase_database(file: &Path, src: &Path, dst: &Path) -> AppResult<()> {

@@ -2,6 +2,9 @@ import { useReactFlow, useViewport } from "@xyflow/react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   BoxSelect,
+  Bot,
+  Clapperboard,
+  ImagePlus,
   Film,
   Hand,
   Image as ImageIcon,
@@ -52,6 +55,15 @@ const ADDABLE_NODES: {
     desc: "封面帧预览与按需播放",
     badge: "video",
     icon: Film,
+  },
+  {
+    type: "llm", label: "文本生成", desc: "扩写脚本、拆解分镜或看图写词", badge: "LLM", icon: Bot,
+  },
+  {
+    type: "image", label: "图片生成", desc: "按提示词与参考图生成画面", badge: "AI", icon: ImagePlus,
+  },
+  {
+    type: "video", label: "视频生成", desc: "文生视频、参考图或首尾帧", badge: "AI", icon: Clapperboard,
   },
   {
     type: "note",
@@ -116,7 +128,10 @@ export function CanvasDock() {
 
   const handleAddNode = (type: MonaNodeType) => {
     const pos = getViewportCenter();
-    addNodes([createNode(type, pos)]);
+    const node = createNode(type, pos);
+    node.position.x -= Number(node.style?.width ?? 280) / 2;
+    node.position.y -= Number(node.style?.height ?? 220) / 2;
+    addNodes([node]);
     setMenuOpen(false);
   };
 
@@ -143,7 +158,7 @@ export function CanvasDock() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={TRANSITION_PANEL}
-            className="surface-glass pointer-events-auto w-[360px] max-w-[calc(100vw-32px)] rounded-2xl p-3"
+            className="surface-glass pointer-events-auto max-h-[calc(100vh-150px)] w-[360px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-2xl p-3"
           >
             <div className="mb-2 flex items-center justify-between px-1">
               <span className="text-xs font-semibold text-foreground">添加节点到画布</span>
