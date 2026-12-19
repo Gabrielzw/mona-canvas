@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { TopBar } from "@/components/common/TopBar";
 import { UpdateDialog } from "@/components/panels/UpdaterCard";
 import { useUpdater } from "@/stores/updater";
+import { useCompletionAlerts } from "@/stores/preview";
 import { getProject, getSystemInfo, isDesktopRuntime } from "@/lib/ipc";
 import { TRANSITION_PANEL } from "@/lib/motion";
 import { flushCanvasWithImports } from "@/lib/import-media";
@@ -18,6 +19,7 @@ const CanvasPage = lazy(async () => ({ default: (await import("@/pages/CanvasPag
 const AssetsPage = lazy(() => import("@/pages/AssetsPage"));
 
 export function App() {
+  useCompletionAlerts();
   const activeView = useSettingsStore((s) => s.activeView);
   const setActiveView = useSettingsStore((s) => s.setActiveView);
   const hydrate = useSettingsStore((s) => s.hydrate);

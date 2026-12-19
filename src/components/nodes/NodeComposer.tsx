@@ -7,17 +7,21 @@ import { useVideoInputs } from "@/hooks/useVideoInputs";
 import { bounds } from "@/lib/canvas-geometry";
 import { isFrame, isReference, NODE_PORTS, videoModes, type VideoMode } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
+import { useViewer } from "@/stores/preview";
 import { chooseOutput, runNode, taskAction, useTasks } from "@/stores/tasks";
 import type { AiKind, MonaNode } from "@/types/canvas";
 import { Parameters, Picker, type Generator } from "./Parameters";
 import { References } from "./References";
 import { ImageSkills } from "./ImageSkills";
+import { VersionStrip } from "./VersionStrip";
+import { OpenSettings, TaskFeedback } from "./TaskFeedback";
+import { currentBatch } from "@/lib/ai";
 
 // Keep controls at screen scale, even when the canvas is zoomed out.
-export function NodeComposer() {
+export function NodeComposer({ deferredNode }: { deferredNode?: string }) {
   const selected = useCanvasStore(useShallow(s => s.nodes.filter(n => n.selected)));
   const node = selected[0];
-  if (selected.length !== 1 || !node || (node.type !== "image" && node.type !== "video" && node.type !== "llm")) return null;
+  if (selected.length !== 1 || !node || node.id === deferredNode || (node.type !== "image" && node.type !== "video" && node.type !== "llm")) return null;
   return <Composer key={node.id} node={node} />;
 }
 
@@ -28,8 +32,16 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const state = useCanvasStore.getState;
   const { incoming, inputs, preview, mode, savedMode } = useVideoInputs(id, type === "video");
   const history = useTasks(useShallow(s => s.outputs.filter(o => o.nodeId === id)));
-  const task = useTasks(s => s.tasks.find(t => t.nodeId === id));
-  const running = task && !task.finishedAt;
+  const tasks = useTasks(useShallow(s => s.tasks.filter(t => t.nodeId === id)));
+  const latest = tasks[0];
+  const batch = latest ? currentBatch(tasks,latest) : [];
+  const running = batch.filter(t => !t.finishedAt);
+  const failures = batch.filter(t => t.error);
+  const defaults = useTasks(s => s.defaults);
+  const setup = useTasks(s => s.setupNodeId === id);
+  const count = type === "image" ? data.count ?? 1 : 1;
+  const model = data.model.trim() || defaults?.image.trim() || "";
+  const limitCount = defaults?.imageLimits[model] ?? 8;
   const [font, setFont] = useState(100);
   const [full, setFull] = useState(false);
   const [manual, setManual] = useState<VideoMode>("文生视频");
@@ -40,7 +52,8 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const multi = type === "video" && current === "多参考";
   const slots = NODE_PORTS[type].filter(p => frames ? isFrame(p.id)
     : (type !== "video" || multi) && isReference(p.id));
-  const missing = !data.prompt.trim() && !incoming.some(e => !e.targetHandle || e.targetHandle === "in") ? "请先填写提示词或连接文本"
+  const missing = count > limitCount ? `当前模型每批最多 ${limitCount} 张，请调整数量`
+    : !data.prompt.trim() && !incoming.some(e => !e.targetHandle || e.targetHandle === "in") ? "请先填写提示词或连接文本"
     : frames && !incoming.some(e => e.targetHandle === "first") ? "请添加首帧"
     : multi && !connected ? "请添加参考图片、音频或视频" : "";
   const panel = useRef<HTMLDivElement>(null);
@@ -71,35 +84,41 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   }, [full, state]);
   const box = bounds(node);
   const { getViewport, setViewport } = useReactFlow();
+  const center = x + (box.x + box.width/2) * zoom;
+  const side = !full && box.height * zoom + area.height + 170 > area.h;
+  const onLeft = center > area.w / 2;
+  const width = side ? Math.min(558, Math.max(400,area.w - box.width*zoom - 110))
+    : Math.min(type === "video" ? 714 : 700, area.w - 24);
   // Reveal the node and editor on selection/size changes, never fight manual pan.
   useLayoutEffect(() => {
-    if (!area.w || !node.measured?.height || full || node.dragging || connecting) return;
+    if (!area.w || !node.measured?.height || full || node.dragging || connecting || useViewer.getState().item) return;
     const vp = getViewport();
     const left = vp.x + box.x * vp.zoom;
     const top = vp.y + box.y * vp.zoom;
     const right = left + box.width * vp.zoom;
     const bottom = top + box.height * vp.zoom;
-    const dx = Math.max(42 - left, Math.min(0, area.w - right - 42));
-    const dy = Math.max(76 - top, Math.min(0, area.h - area.height - bottom - 90));
+    const gap = side ? width + 56 : 42;
+    const dx = Math.max((onLeft ? gap : 42) - left, Math.min(0, area.w - right - (onLeft ? 42 : gap)));
+    const dy = Math.max(76 - top, Math.min(0, area.h - (side ? 0 : area.height) - bottom - 90));
     if (dx || dy) void setViewport({ ...vp, x: vp.x + dx, y: vp.y + dy });
-  }, [area.w, area.h, area.height, box.width, box.height, full, connecting, getViewport, setViewport]);
+  }, [area.w, area.h, area.height, box.width, box.height, full, connecting, getViewport, setViewport, side]);
 
-  const center = x + (box.x + box.width/2) * zoom;
   const bottom = y + (box.y + box.height) * zoom;
   const above = y + box.y * zoom - area.height - 36;
-  const width = Math.min(type === "video" ? 714 : 700, area.w - 24);
   const limit = area.h - area.height - 76;
   const hidden = bottom < 0 || bottom - box.height * zoom > area.h || center + box.width * zoom / 2 < 0 || center - box.width * zoom / 2 > area.w;
   const style: CSSProperties = full ? { inset: "7% 8%", zIndex: 40 } : {
-    width, left: Math.max(12, Math.min(area.w - width - 12, center - width / 2)),
-    top: Math.max(8, bottom + 14 > limit && above > 50 ? above : Math.min(limit, bottom + 14)),
+    width, maxHeight: area.h ? area.h - 144 : undefined, overflowY: "auto",
+    left: Math.max(12, Math.min(area.w - width - 12, side
+      ? center + (onLeft ? -(box.width*zoom/2 + width + 42) : box.width*zoom/2 + 42) : center - width / 2)),
+    top: side ? Math.max(60, Math.min(limit, y + box.y * zoom)) : Math.max(8, bottom + 14 > limit && above > 50 ? above : Math.min(limit, bottom + 14)),
     visibility: hidden || (connecting && !preview) || node.dragging || !area.w ? "hidden" : undefined,
     pointerEvents: preview ? "none" : undefined,
   };
   const run = (downstream: boolean) => {
     if (connecting) return;
     if (missing) return state().showToast(missing);
-    if (!running) void runNode(id, downstream);
+    if (!running.length) void runNode(id, downstream);
   };
   return <>
     {full && <div className="absolute inset-0 z-30 bg-canvas/80" onClick={() => setFull(false)} />}
@@ -111,7 +130,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       }}>
       <div className="composer-tools">
         {type === "image" && <span className="mr-2 rounded-full bg-accent px-3 py-1 text-foreground">提示词</span>}
-        {!!history.length && <select title="当前输出" className="max-w-60 truncate rounded-lg bg-muted p-1 font-mono"
+        {type === "llm" && !!history.length && <select title="当前输出" className="max-w-60 truncate rounded-lg bg-muted p-1 font-mono"
           value={history.find(o => o.active)?.id} onChange={e => void chooseOutput(e.target.value)}>
           {history.map((o,i) => <option key={o.id} value={o.id}>v{history.length-i} · {new Date(o.createdAt).toLocaleString()} · {o.model}</option>)}
         </select>}
@@ -121,6 +140,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         <button title="恢复默认字号" disabled={font === 100} onClick={() => setFont(100)}><RotateCcw size={14} /></button>
         <button title={full ? "退出全屏" : "全屏编辑"} onClick={() => setFull(!full)}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
       </div>
+      {type !== "llm" && <VersionStrip history={history} kind={type} title={data.title} />}
       <References id={id} slots={slots} incoming={inputs} multi={multi} />
       <textarea id={`prompt-${id}`} aria-label="提示词" className="min-h-20 flex-1 resize-none bg-transparent leading-relaxed outline-none placeholder:text-muted-foreground"
         style={{ fontSize: 13 * font / 100 }} value={data.prompt}
@@ -134,7 +154,20 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         }}
         onFocus={() => state().beginNodeEdit(id)} onChange={e => state().updateNodeData(id, { prompt: e.target.value })}
         onBlur={() => state().commitNodeEdit(id)} />
-      {task?.error && <p className="max-h-16 overflow-auto text-xs break-all text-destructive select-text">{task.error}</p>}
+      {setup && <div className="flex items-center gap-2 text-xs">密钥不可用，请到设置里检查。<OpenSettings /></div>}
+      {!setup && !!failures.length && <div className="max-h-28 space-y-2 overflow-auto">
+        {failures.map(t => <div key={t.id} className="flex items-start gap-2 text-xs">
+          {t.batch && <span className="shrink-0 rounded-full bg-muted px-2 py-1 font-mono">第 {t.batch.slot+1} 张</span>}
+          <TaskFeedback task={t} />
+        </div>)}
+      </div>}
+      {type === "image" && <div className="mt-1 flex items-center gap-2 text-xs">
+        <div className="node-segments w-36 font-mono">
+          {[1,2,4,8].filter(n => n <= limitCount).map(n => <button key={n} aria-pressed={count === n}
+            onClick={() => { if (n !== count) state().updateNodeData(id,{ count: n },{ recordHistory: true }); }}>{n}</button>)}
+        </div>
+        <span className="text-muted-foreground">{count > limitCount ? missing : `生成 ${count} 张 · ${count} 次请求${count > 1 ? " · 选图后手动运行下游" : ""}`}</span>
+      </div>}
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {type === "video" && <Picker title="生成模式" label={current}>
           {videoModes.map(m => <Popover.Close key={m} className="node-choice" disabled={connected && current !== m} onClick={() => setManual(m)}>{m}</Popover.Close>)}
@@ -142,8 +175,8 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         </Picker>}
         <Parameters {...generator} frames={frames} />
         {type === "image" && <ImageSkills id={id} />}
-        <button className="composer-trigger ml-auto" title="运行含下游 (Ctrl+Shift+Enter)" disabled={!!running || !!missing} onClick={() => run(true)}><Workflow size={16} /></button>
-        {running ? <button className="node-primary" title="取消任务" onClick={() => taskAction(task)}><Square size={12} />{task.progress}%</button>
+        <button className="composer-trigger ml-auto" title="运行含下游 (Ctrl+Shift+Enter)" disabled={!!running.length || !!missing || count > 1} onClick={() => run(true)}><Workflow size={16} /></button>
+        {running.length ? <button className="node-primary" title="取消剩余任务" onClick={() => running.forEach(t => void taskAction(t))}><Square size={12} />取消{running.length > 1 && ` ${running.length} 项`}</button>
           : <button className="composer-run" disabled={!!missing} title={missing || "生成 (Ctrl+Enter)"} onClick={() => run(false)}><ArrowUp size={18} /></button>}
       </div>
     </div>

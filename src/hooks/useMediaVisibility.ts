@@ -18,8 +18,8 @@ function refreshVisibility() {
   }
 }
 
-export function useMediaVisibility() {
-  const ref = useRef<HTMLDivElement>(null);
+export function useMediaVisibility<T extends Element = HTMLDivElement>() {
+  const ref = useRef<T>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const element = ref.current;

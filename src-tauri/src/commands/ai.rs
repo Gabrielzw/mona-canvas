@@ -14,6 +14,26 @@ use std::sync::Arc;
 use tauri::State;
 
 #[tauri::command]
+pub fn notify_generation(_app: tauri::AppHandle, succeeded: u32, failed: u32) -> AppResult<()> {
+    #[cfg(windows)]
+    fn toast(id: &str, succeeded: u32, failed: u32) -> windows::core::Result<()> {
+        use windows::{
+            core::HSTRING,
+            Data::Xml::Dom::XmlDocument,
+            UI::Notifications::{ToastNotification, ToastNotificationManager},
+        };
+        let xml = XmlDocument::new()?;
+        xml.LoadXml(&HSTRING::from(format!(r#"<toast><visual><binding template="ToastGeneric"><text>Mona Canvas</text><text>任务结束 · 完成 {succeeded} 项，失败 {failed} 项</text></binding></visual><audio silent="true"/></toast>"#)))?;
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(id))?
+            .Show(&ToastNotification::CreateToastNotification(&xml)?)
+    }
+    #[cfg(windows)]
+    toast(&_app.config().identifier, succeeded, failed)
+        .map_err(|e| crate::config::AppError::Internal(e.to_string()))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_provider(state: State<'_, AppState>) -> AppResult<PublicSettings> {
     state.db.provider()?.public()
 }
@@ -65,9 +85,14 @@ pub fn cancel_task(queue: State<'_, Arc<Queue>>, id: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn retry_task(queue: State<'_, Arc<Queue>>, id: String) -> AppResult<()> {
+pub fn retry_task(queue: State<'_, Arc<Queue>>, id: String, query_original: bool) -> AppResult<()> {
     let _gate = super::updater::submission_guard()?;
-    queue.retry(&id)
+    queue.retry(&id, query_original)
+}
+
+#[tauri::command]
+pub fn remove_output(state: State<'_, AppState>, project_id: String, id: String) -> AppResult<()> {
+    state.db.remove_output(&project_id, &id)
 }
 
 #[tauri::command]

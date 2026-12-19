@@ -44,7 +44,7 @@ pub enum Reply {
     Url(String),
     Bytes(Vec<u8>),
     Submitted(String),
-    Waiting(u8),
+    Waiting(Option<u8>),
     Rejected(String),
 }
 
@@ -135,7 +135,38 @@ impl Provider {
     async fn json(&self, request: RequestBuilder) -> AppResult<Value> {
         let mut res = request.send().await.map_err(network)?;
         if !res.status().is_success() {
-            return Err(http_error(res.status().as_u16()));
+            let code = res.status().as_u16();
+            // Only return known categories. Never log or persist an HTTP error body.
+            let mut body = Vec::new();
+            while let Ok(Some(chunk)) = res.chunk().await {
+                if body.len() + chunk.len() > 16384 {
+                    break;
+                }
+                body.extend_from_slice(&chunk);
+            }
+            let body = String::from_utf8_lossy(&body).to_lowercase();
+            for (markers, reason) in [
+                (
+                    &[
+                        "content_policy",
+                        "moderation",
+                        "safety",
+                        "内容审核",
+                        "敏感词",
+                    ][..],
+                    "内容审核未通过",
+                ),
+                (
+                    &["insufficient_quota", "insufficient balance", "余额不足"],
+                    "余额不足",
+                ),
+                (&["invalid_api_key", "invalid api key"], "密钥无效"),
+            ] {
+                if markers.iter().any(|m| body.contains(m)) {
+                    return Err(AppError::Ai(format!("HTTP {code} · {reason}")));
+                }
+            }
+            return Err(http_error(code));
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(network)? {
@@ -292,8 +323,9 @@ impl Provider {
             let progress = v["progress"]
                 .as_f64()
                 .or_else(|| field(v, "/progress")?.trim_end_matches('%').parse().ok())
-                .unwrap_or(0.);
-            return Ok(Reply::Waiting((progress as u8).clamp(5, 94)));
+                .filter(|p| (0.0..=100.0).contains(p))
+                .map(|p| p as u8);
+            return Ok(Reply::Waiting(progress));
         }
         Err(AppError::Ai(
             "未找到任务编号、有效状态或生成结果，请检查接口字段".into(),

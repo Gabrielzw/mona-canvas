@@ -1,4 +1,4 @@
-use super::graph::{Job, MediaSource, Plan};
+use super::graph::{Batch, Job, MediaSource, Plan, Text};
 use crate::{
     config::{AppError, AppResult},
     db::Database,
@@ -17,7 +17,9 @@ pub struct Task {
     pub project_id: String,
     pub node_id: String,
     pub status: String,
-    pub progress: u8,
+    pub progress: Option<u8>,
+    pub batch: Option<Batch>,
+    pub retry_of: Option<String>,
     pub error: Option<String>,
     pub created_at: String,
     pub finished_at: Option<String>,
@@ -31,7 +33,8 @@ pub struct Task {
 
 const SELECT: &str =
     "SELECT id,project_id,node_id,status,progress,error_msg,created_at,finished_at,model,
-    json_extract(input_json,'$.title'), task_type,external_task_id FROM tasks";
+    json_extract(input_json,'$.title'), task_type,external_task_id,
+    json_extract(input_json,'$.batch'),json_extract(input_json,'$.retry_of') FROM tasks";
 fn task(row: &Row) -> rusqlite::Result<Task> {
     let external: Option<String> = row.get(11)?;
     Ok(Task {
@@ -39,7 +42,11 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
         project_id: row.get(1)?,
         node_id: row.get(2)?,
         status: row.get(3)?,
-        progress: row.get::<_, f64>(4)? as u8,
+        progress: u8::try_from(row.get::<_, f64>(4)? as i32).ok(),
+        batch: row
+            .get::<_, Option<String>>(12)?
+            .and_then(|raw| serde_json::from_str(&raw).ok()),
+        retry_of: row.get(13)?,
         error: row.get(5)?,
         created_at: row.get(6)?,
         finished_at: row.get(7)?,
@@ -55,6 +62,9 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
 #[serde(rename_all = "camelCase")]
 pub struct Output {
     pub id: String,
+    pub asset_id: Option<String>,
+    pub prompt: String,
+    pub params: serde_json::Value,
     pub node_id: String,
     pub active: bool,
     pub file_path: String,
@@ -109,21 +119,33 @@ impl Database {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         for p in plans {
-            if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND node_id=?2 AND finished_at IS NULL)",
-                params![project,p.node],|r|r.get::<_,bool>(0))? {return Err(AppError::Ai("节点已有任务，请等待完成或先取消".into()));}
-            tx.execute("INSERT INTO tasks(id,project_id,node_id,provider,model,task_type,status,input_json,created_at,external_task_id)
-                VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,?9)",params![p.id,project,p.node,p.job.url(),p.job.model,if p.job.frame.is_some() {"frame"} else {p.job.kind.name()},serde_json::to_string(&p.job)?,Utc::now().to_rfc3339(),resume])?;
+            let batch = p.job.batch.as_ref().map(|b| &b.id);
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND node_id=?2 AND finished_at IS NULL
+                AND (?3 IS NULL OR json_extract(input_json,'$.batch.id') IS NOT ?3))",
+                params![project,p.node,batch],|r|r.get::<_,bool>(0))? {return Err(AppError::Ai("节点已有任务，请等待完成或先取消".into()));}
+            if let Some(original) = &p.job.retry_of {
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND json_extract(input_json,'$.retry_of')=?2)",
+                    params![project,original], |r| r.get::<_,bool>(0))? {
+                    return Err(AppError::Ai("该任务已经重试，请查看最新一次记录".into()));
+                }
+            }
+            tx.execute("INSERT INTO tasks(id,project_id,node_id,provider,model,task_type,status,input_json,created_at,external_task_id,progress)
+                VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,?9,-1)",params![p.id,project,p.node,p.job.url(),p.job.model,if p.job.frame.is_some() {"frame"} else {p.job.kind.name()},serde_json::to_string(&p.job)?,Utc::now().to_rfc3339(),resume])?;
         }
         tx.commit()?;
         Ok(())
     }
 
-    pub fn retry(&self, id: &str) -> AppResult<String> {
+    pub fn retry(&self, id: &str, query_original: bool) -> AppResult<String> {
         let t = self.task(id)?;
         if t.status != "failed" && t.status != "cancelled" {
             return Err(AppError::Ai("仅可重试失败或已取消的任务".into()));
         }
         let mut job = self.job(id)?;
+        job.retry_of = Some(id.into());
+        if query_original && t.external.is_none() {
+            return Err(AppError::Ai("没有可查询的原任务编号".into()));
+        }
         if !matches!(self.readiness(&job)?, Readiness::Ready) {
             return Err(AppError::Ai("请从失败的上游节点重新运行下游".into()));
         }
@@ -133,7 +155,7 @@ impl Database {
                 "服务地址已更改，请切回原站点重试，或在画布上重新运行".into(),
             ));
         }
-        if t.external.is_none() && job.frame.is_none() {
+        if !query_original && job.frame.is_none() {
             job.settings = current;
         }
         let id = Uuid::new_v4().to_string();
@@ -144,7 +166,11 @@ impl Database {
                 node: t.node_id,
                 job,
             }],
-            t.external.as_deref(),
+            if query_original {
+                t.external.as_deref()
+            } else {
+                None
+            },
         )?;
         Ok(id)
     }
@@ -170,7 +196,7 @@ impl Database {
 
     pub fn recover(&self) -> AppResult<()> {
         self.conn.lock().unwrap().execute(
-            "UPDATE tasks SET status='pending',progress=0 WHERE finished_at IS NULL AND task_type='frame'", [])?;
+            "UPDATE tasks SET status='pending',progress=-1 WHERE finished_at IS NULL AND task_type='frame'", [])?;
         // Never repeat a possibly billed POST if the process died before the ID was committed.
         self.conn.lock().unwrap().execute(
             "UPDATE tasks SET status='failed',finished_at=?1,
@@ -185,7 +211,7 @@ impl Database {
         &self,
         id: &str,
         status: &str,
-        progress: u8,
+        progress: i16,
         external: Option<&str>,
     ) -> AppResult<()> {
         let changed = self.conn.lock().unwrap().execute(
@@ -221,10 +247,39 @@ impl Database {
         if tx.execute("UPDATE tasks SET status='succeeded',progress=100,output_path=?2,finished_at=?3 WHERE id=?1 AND finished_at IS NULL",params![t.id,path,now])?==0 {
             return Err(AppError::Ai("任务已停止".into()));
         }
-        tx.execute("UPDATE node_outputs SET is_active=0 WHERE project_id=?1 AND node_id=?2 AND is_active=1",params![t.project_id,t.node_id])?;
-        let snapshot = serde_json::json!({"model":job.model,"temperature":job.temperature,"duration":job.duration,"size":job.size,"frame":job.frame.as_ref().map(|(_,mode)|mode)});
-        tx.execute("INSERT INTO node_outputs(id,project_id,node_id,task_id,type,file_path,thumb_path,prompt_snapshot,params_json,created_at,text_value)
-            VALUES(?1,?2,?3,?1,?4,?5,?6,?7,?8,?9,?10)",params![t.id,t.project_id,t.node_id,if job.kind==Kind::Llm {"text"}else{job.kind.name()},path,thumb,prompt,snapshot.to_string(),now,text])?;
+        // The first successful slot becomes the default. Later completions
+        // (including retries) must never undo a choice made while waiting.
+        let active = if let Some(batch) = &job.batch {
+            tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM node_outputs WHERE project_id=?1 AND node_id=?2
+                AND is_active=1) OR NOT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND node_id=?2
+                AND json_extract(input_json,'$.batch.id')=?3 AND
+                ((id!=?4 AND status='succeeded') OR json_extract(input_json,'$.picked')=1))",
+                params![t.project_id,t.node_id,batch.id,t.id], |r| r.get::<_,bool>(0))?
+        } else {
+            true
+        };
+        if active {
+            tx.execute("UPDATE node_outputs SET is_active=0 WHERE project_id=?1 AND node_id=?2 AND is_active=1",params![t.project_id,t.node_id])?;
+        }
+        let template = match &job.prompt {
+            Text::Template(s, _) => s,
+            _ => prompt,
+        };
+        let mode = if job.first.is_some() {
+            "首尾帧"
+        } else if job.reference.is_some() || !job.references.is_empty() {
+            "多参考"
+        } else {
+            "文生视频"
+        };
+        let snapshot = serde_json::json!({
+            "model":job.model, "template":template, "temperature":job.temperature,
+            "duration":job.duration, "size":job.size, "count":job.batch.as_ref().map_or(1,|b|b.count),
+            "videoMode":(job.kind==Kind::Video).then_some(mode),
+            "frame":job.frame.as_ref().map(|(_,mode)|mode)
+        });
+        tx.execute("INSERT INTO node_outputs(id,project_id,node_id,task_id,type,file_path,thumb_path,prompt_snapshot,params_json,created_at,text_value,is_active)
+            VALUES(?1,?2,?3,?1,?4,?5,?6,?7,?8,?9,?10,?11)",params![t.id,t.project_id,t.node_id,if job.kind==Kind::Llm {"text"}else{job.kind.name()},path,thumb,prompt,snapshot.to_string(),now,text,active])?;
         if job.kind != Kind::Llm {
             tx.execute("INSERT INTO assets(id,scope,project_id,type,file_path,thumb_path,name,meta_json,created_at)
                 VALUES(?1,'project',?2,?3,?4,?5,?6,json_object('nodeId',?7),?8)",
@@ -236,8 +291,9 @@ impl Database {
 
     pub fn outputs(&self, project: &str) -> AppResult<Vec<Output>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt=conn.prepare("SELECT id,node_id,is_active,file_path,thumb_path,text_value,created_at,json_extract(params_json,'$.model')
-            FROM node_outputs WHERE project_id=?1 ORDER BY rowid DESC")?;
+        let mut stmt=conn.prepare("SELECT id,node_id,is_active,file_path,thumb_path,text_value,created_at,json_extract(params_json,'$.model'),
+            prompt_snapshot,params_json,(SELECT a.id FROM assets a WHERE a.project_id=o.project_id AND a.file_path=o.file_path LIMIT 1)
+            FROM node_outputs o WHERE project_id=?1 AND json_extract(params_json,'$.removed') IS NOT 1 ORDER BY rowid DESC")?;
         let rows = stmt
             .query_map([project], |r| {
                 Ok(Output {
@@ -249,6 +305,9 @@ impl Database {
                     text: r.get(5)?,
                     created_at: r.get(6)?,
                     model: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                    prompt: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                    params: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
+                    asset_id: r.get(10)?,
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -256,11 +315,34 @@ impl Database {
     }
 
     pub fn select_output(&self, project: &str, id: &str) -> AppResult<()> {
-        let changed=self.conn.lock().unwrap().execute("UPDATE node_outputs SET is_active=(id=?2)
-            WHERE project_id=?1 AND node_id=(SELECT node_id FROM node_outputs WHERE project_id=?1 AND id=?2)",params![project,id])?;
-        if changed == 0 {
-            return Err(AppError::Ai("版本不存在".into()));
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let node: String = tx.query_row("SELECT node_id FROM node_outputs WHERE project_id=?1 AND id=?2 AND json_extract(params_json,'$.removed') IS NOT 1",params![project,id],|r|r.get(0))?;
+        tx.execute(
+            "UPDATE node_outputs SET is_active=(id=?2) WHERE project_id=?1 AND node_id=?3",
+            params![project, id, node],
+        )?;
+        tx.execute("UPDATE tasks SET input_json=json_set(input_json,'$.picked',1)
+            WHERE project_id=?1 AND node_id=?2 AND finished_at IS NULL AND json_extract(input_json,'$.batch') IS NOT NULL", params![project,node])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Keep the underlying asset and immutable output accessible to existing
+    // storyboard shots, queued jobs and retries. Only remove it from history.
+    pub fn remove_output(&self, project: &str, id: &str) -> AppResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let (node, active): (String, bool) = tx.query_row(
+            "SELECT node_id,is_active FROM node_outputs WHERE project_id=?1 AND id=?2",
+            params![project, id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        tx.execute("UPDATE node_outputs SET is_active=0,params_json=json_set(params_json,'$.removed',1) WHERE id=?1",[id])?;
+        if active {
+            tx.execute("UPDATE node_outputs SET is_active=1 WHERE id=(SELECT id FROM node_outputs WHERE project_id=?1 AND node_id=?2 AND json_extract(params_json,'$.removed') IS NOT 1 ORDER BY rowid DESC LIMIT 1)", params![project,node])?;
         }
+        tx.commit()?;
         Ok(())
     }
 

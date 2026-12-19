@@ -12,9 +12,10 @@ import {
 } from "@xyflow/react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, FolderPlus, Loader2, Workflow } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CanvasDock } from "@/components/canvas/CanvasDock";
 import { TaskPanel } from "@/components/panels/TaskPanel";
+import { MediaViewer } from "@/components/panels/MediaViewer";
 import { useTaskEvents } from "@/stores/tasks";
 import { CanvasTopReadout } from "@/components/canvas/CanvasTopReadout";
 import { DropOverlay } from "@/components/canvas/DropOverlay";
@@ -25,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { useCanvasFileDrop } from "@/hooks/useCanvasFileDrop";
 import { useCanvasShortcuts } from "@/hooks/useCanvasShortcuts";
 import { SingleSelection } from "@/hooks/useMediaVisibility";
-import { TRANSITION_PANEL } from "@/lib/motion";
+import { MEDIA_DOUBLE_CLICK_MS, TRANSITION_PANEL } from "@/lib/motion";
 import { alignmentGuides } from "@/lib/canvas-geometry";
 import { connectionFromHandles, planConnection } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
@@ -60,6 +61,9 @@ function CanvasWorkspace() {
   const showMinimap = useCanvasStore((s) => s.showMinimap);
   const toast = useCanvasStore((s) => s.toast);
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+  const [deferredNode, defer] = useState<string>();
+  const pending = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(pending.current), []);
 
   const onNodesChange = useCanvasStore((s) => s.onNodesChange);
   const onEdgesChange = useCanvasStore((s) => s.onEdgesChange);
@@ -91,7 +95,22 @@ function CanvasWorkspace() {
 
   return (
     <SingleSelection.Provider value={nodes.filter(n => n.selected).length === 1}>
-    <div className="relative h-full w-full overflow-hidden">
+    <div className="relative h-full w-full overflow-hidden"
+      onPointerDownCapture={e => {
+        // A newly selected generator can pan to reveal its composer. Don't
+        // move the second click away from the image the user is inspecting.
+        if (e.button !== 0 || !(e.target instanceof Element)) return;
+        const id = e.target.closest("[data-preview-target]")?.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+        if (!id || !nodes.some(n => n.id === id && !n.selected)) return;
+        clearTimeout(pending.current);
+        defer(id);
+        pending.current = window.setTimeout(() => defer(undefined), MEDIA_DOUBLE_CLICK_MS);
+      }}
+      onDoubleClickCapture={e => {
+        if (deferredNode && e.target instanceof Element && e.target.closest("[data-preview-target]")) {
+          useCanvasStore.getState().clearSelection();
+        }
+      }}>
       <ReactFlow
         key={projectId}
         className={resolvedTheme}
@@ -125,6 +144,7 @@ function CanvasWorkspace() {
         selectionOnDrag={interactionMode === "select"}
         selectionMode={SelectionMode.Full}
         deleteKeyCode={null}
+        zoomOnDoubleClick={false}
         minZoom={0.2}
         maxZoom={2.5}
         fitView={false}
@@ -151,9 +171,10 @@ function CanvasWorkspace() {
         )}
       </ReactFlow>
 
-      <NodeComposer />
+      <NodeComposer deferredNode={deferredNode} />
       <CanvasTopReadout />
       <TaskPanel projectId={projectId} />
+      <MediaViewer projectId={projectId} />
 
       {/* Transient floating feedback toast */}
       <AnimatePresence>

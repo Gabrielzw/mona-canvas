@@ -1,18 +1,23 @@
 import { listen } from "@tauri-apps/api/event";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { ai, type Output, type ProviderSettings, type Task } from "@/lib/ai";
 import { flushCanvasWithImports } from "@/lib/import-media";
+import { library } from "@/lib/library";
 import { useCanvasStore } from "@/stores/canvas";
 
 interface Runtime {
+  setupNodeId?: string;
+  favorites: string[];
+  hoverId?: string;
   tasks: Task[];
   outputs: Output[];
   defaults?: ProviderSettings;
   models: string[];
   chatModels: string[];
 }
-export const useTasks = create<Runtime>(() => ({ tasks: [], outputs: [], models: [], chatModels: [] }));
+export const useTasks = create<Runtime>(() => ({ tasks: [], outputs: [], models: [], chatModels: [], favorites: [] }));
 
 function report(err: unknown) {
   useCanvasStore.getState().showToast(String(err));
@@ -31,7 +36,10 @@ export function useTaskEvents(projectId: string | null) {
     let disposed = false;
     let loading = true;
     const changed = new Map<string, Task>();
-    useTasks.setState({ tasks: [], outputs: [] });
+    useTasks.setState({ tasks: [], outputs: [], favorites: [], hoverId: undefined, setupNodeId: undefined });
+    void library.favorites(projectId).then(favorites => {
+      if (!disposed) useTasks.setState({ favorites });
+    }).catch(report);
     const listener = listen<Task>("task-changed", ({ payload }) => {
       if (disposed || payload.projectId !== projectId) return;
       if (loading) changed.set(payload.id, payload);
@@ -85,9 +93,13 @@ export async function runNode(nodeId: string, downstream = false) {
   try {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (!await flushCanvasWithImports() || useCanvasStore.getState().projectId !== projectId) return;
+    useTasks.setState({ setupNodeId: undefined });
     const count = await ai.run(projectId, nodeId, downstream);
     showToast(`已加入 ${count} 个任务`);
-  } catch (err) { report(err); }
+  } catch (err) {
+    if (/API Key|密钥/i.test(String(err))) useTasks.setState({ setupNodeId: nodeId });
+    report(err);
+  }
 }
 
 export async function chooseOutput(id: string) {
@@ -99,6 +111,31 @@ export async function chooseOutput(id: string) {
   } catch (err) { report(err); }
 }
 
-export function taskAction(task: Task) {
-  void (task.finishedAt ? ai.retry(task.id) : ai.cancel(task.id)).catch(report);
+export async function removeOutput(id: string) {
+  const { projectId } = useCanvasStore.getState();
+  if (!projectId) return;
+  try {
+    await ai.remove(projectId, id);
+    await loadOutputs(projectId);
+  } catch (err) { report(err); }
+}
+
+export async function toggleFavorite(id: string) {
+  const { projectId } = useCanvasStore.getState();
+  if (!projectId) return;
+  const favorite = !useTasks.getState().favorites.includes(id);
+  try {
+    await library.favorite(projectId, id, favorite);
+    if (useCanvasStore.getState().projectId === projectId) useTasks.setState(({ favorites }) =>
+      ({ favorites: favorite ? [...favorites, id] : favorites.filter(key => key !== id) }));
+  } catch (err) { report(err); }
+}
+
+export async function taskAction(task: Task, queryOriginal = false) {
+  try {
+    if (!task.finishedAt) return await ai.cancel(task.id);
+    if (!queryOriginal && task.kind !== "frame" && !await ask("将按原参数发起 1 次新请求，可能再次收费。是否继续？",
+      { title: "重新提交", kind: "warning", okLabel: "重新提交", cancelLabel: "取消" })) return;
+    await ai.retry(task.id, queryOriginal);
+  } catch (err) { report(err); }
 }

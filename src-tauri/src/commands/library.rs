@@ -218,6 +218,81 @@ pub fn reveal_asset(
     Ok(())
 }
 
+#[tauri::command]
+pub fn favorite_assets(state: State<'_, AppState>, project_id: String) -> AppResult<Vec<String>> {
+    let conn = state.db.conn.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT id FROM assets WHERE project_id=?1 AND json_extract(meta_json,'$.favorite')=1",
+    )?;
+    let ids = stmt
+        .query_map([project_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+#[tauri::command]
+pub fn set_favorite(
+    state: State<'_, AppState>,
+    project_id: String,
+    id: String,
+    favorite: bool,
+) -> AppResult<()> {
+    if state.db.conn.lock().unwrap().execute(
+        "UPDATE assets SET meta_json=json_set(meta_json,'$.favorite',?3) WHERE project_id=?1 AND id=?2",
+        params![project_id,id,favorite])? == 0 {
+        return Err(AppError::NotFound("素材不存在".into()));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn save_asset_as(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    project_id: String,
+    id: String,
+) -> AppResult<bool> {
+    use tauri_plugin_dialog::DialogExt;
+    let (src, _, _) = source(&state.data_paths, &state.db, Some(&project_id), &id)?;
+    let ext = src
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    let dest = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("另存为")
+            .set_file_name(format!("Mona Canvas.{ext}"))
+            .add_filter("原始文件", &[&ext])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?;
+    let Some(dest) = dest else { return Ok(false) };
+    let path = dest
+        .into_path()
+        .map_err(|_| AppError::InvalidConfig("请选择本地文件".into()))?;
+    with_media(&state, move |paths, _| {
+        if path.extension().map(|s| s.to_ascii_lowercase())
+            != src.extension().map(|s| s.to_ascii_lowercase())
+        {
+            return Err(AppError::InvalidConfig("请保留原文件扩展名".into()));
+        }
+        if path
+            .parent()
+            .ok_or_else(|| AppError::InvalidConfig("保存路径无效".into()))?
+            .canonicalize()?
+            .starts_with(paths.data_root.canonicalize()?)
+        {
+            return Err(AppError::InvalidConfig("请保存在工作空间以外的目录".into()));
+        }
+        std::fs::copy(src, path)?;
+        Ok(true)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

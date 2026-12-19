@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
-const DB_VERSION: i32 = 3;
+const DB_VERSION: i32 = 4;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -166,6 +166,18 @@ impl Database {
                     WHERE o.type IN ('image','video') AND o.file_path IS NOT NULL
                       AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.project_id=o.project_id AND a.file_path=o.file_path);
                 ")?;
+            }
+            if version < 4 {
+                tx.execute_batch(
+                    "
+                    DROP INDEX IF EXISTS idx_active_task;
+                    CREATE UNIQUE INDEX idx_active_task ON tasks(
+                        project_id,node_id,COALESCE(json_extract(input_json,'$.batch.slot'),0)
+                    ) WHERE finished_at IS NULL;
+                    CREATE INDEX IF NOT EXISTS idx_asset_file ON assets(project_id,file_path);
+                    UPDATE tasks SET progress=-1 WHERE finished_at IS NULL;
+                ",
+                )?;
             }
             tx.pragma_update(None, "user_version", DB_VERSION)?;
             tx.commit()?;

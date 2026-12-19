@@ -15,6 +15,8 @@ pub struct Settings {
     pub chat_url: String,
     pub llm: String,
     pub image: String,
+    #[serde(default)]
+    pub image_limits: std::collections::BTreeMap<String, u8>,
     pub video: String,
     pub concurrency: usize,
     pub jik: bool,
@@ -32,6 +34,7 @@ impl Default for Settings {
             chat_url: String::new(),
             llm: String::new(),
             image: "image-2.5-1K".into(),
+            image_limits: Default::default(),
             video: "seedance-2.5-flash-480".into(),
             concurrency: 2,
             jik: true,
@@ -69,6 +72,13 @@ pub fn valid_origin(url: &Url) -> bool {
 
 impl Settings {
     pub fn validate(&mut self) -> AppResult<()> {
+        if self
+            .image_limits
+            .values()
+            .any(|v| !matches!(v, 1 | 2 | 4 | 8))
+        {
+            return Err(AppError::Ai("每批图片上限应为 1、2、4 或 8 张".into()));
+        }
         self.base_url = normalize(&self.base_url)?;
         self.chat_url = if self.chat_url.trim().is_empty() {
             String::new()

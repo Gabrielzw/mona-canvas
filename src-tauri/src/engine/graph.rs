@@ -81,7 +81,18 @@ impl Text {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+pub struct Batch {
+    pub id: String,
+    pub slot: u8,
+    pub count: u8,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(default)]
+    pub retry_of: Option<String>,
+    #[serde(default)]
+    pub batch: Option<Batch>,
     #[serde(default)]
     pub frame: Option<(MediaSource, Frame)>,
     pub settings: Settings,
@@ -213,6 +224,8 @@ impl<'a> Planner<'a> {
                 _ => return Err(invalid("抽帧模式无效")),
             };
             return Ok(Job {
+                retry_of: None,
+                batch: None,
                 frame: Some((video, frame)),
                 kind,
                 settings: Settings::default(),
@@ -297,6 +310,8 @@ impl<'a> Planner<'a> {
             return Err(invalid("温度范围为 0–2"));
         }
         Ok(Job {
+            retry_of: None,
+            batch: None,
             frame: None,
             settings: s.clone(),
             kind,
@@ -370,11 +385,46 @@ pub fn plan(
     let mut plans = Vec::new();
     for node in &graph.nodes {
         if let Some(id) = planner.scheduled.get(node.id.as_str()).cloned() {
-            plans.push(Plan {
-                id,
-                node: node.id.clone(),
-                job: planner.job(node, node.kind().unwrap(), settings)?,
-            });
+            let mut job = planner.job(node, node.kind().unwrap(), settings)?;
+            let count = if node.ty == "image" && !node.data["count"].is_null() {
+                node.data["count"].as_u64().unwrap_or(0)
+            } else {
+                1
+            };
+            if !matches!(count, 1 | 2 | 4 | 8) {
+                return Err(AppError::Ai("生成数量仅支持 1、2、4 或 8 张".into()));
+            }
+            if count > u64::from(*settings.image_limits.get(&job.model).unwrap_or(&8)) {
+                return Err(AppError::Ai("超出该模型的每批图片上限，请减少张数".into()));
+            }
+            if count > 1 && downstream {
+                return Err(AppError::Ai(format!(
+                    "请单独运行「{}」并挑选图片后再运行下游，或将数量设为 1 张",
+                    job.title
+                )));
+            }
+            // Both current adapters generate one image per request. Each slot
+            // has its own durable remote ID, cancellation and retry lifecycle.
+            if count > 1 {
+                for slot in 0..count as u8 {
+                    job.batch = Some(Batch {
+                        id: id.clone(),
+                        slot,
+                        count: count as u8,
+                    });
+                    plans.push(Plan {
+                        id: Uuid::new_v4().to_string(),
+                        node: node.id.clone(),
+                        job: job.clone(),
+                    });
+                }
+            } else {
+                plans.push(Plan {
+                    id,
+                    node: node.id.clone(),
+                    job,
+                });
+            }
         }
     }
     if plans.is_empty() {

@@ -405,6 +405,10 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
 .canvas-node:is(:hover, [data-selected="true"], :focus-within) {
   border-color: color-mix(in srgb, var(--foreground) 56%, transparent);
 }
+.canvas-node[data-selected="true"] { box-shadow: var(--shadow-node-selected); }
+.version-action {
+  @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full px-2 py-1 text-xs hover:bg-accent aria-pressed:bg-accent disabled:opacity-40;
+}
 .node-heading {
   @apply absolute bottom-full left-0 flex h-7 w-full cursor-grab items-center gap-1 px-0.5 font-display text-sm font-semibold text-foreground;
 }
@@ -480,10 +484,12 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .running-edge { stroke-dasharray: 6 18; animation: edge-flow linear infinite; }
   .generation-flow[data-visible="true"] {
     &::before, &::after, & > i { animation-play-state: running; }
   }
 }
+@keyframes edge-flow { to { stroke-dashoffset: -24; } }
 @keyframes aurora-drift {
   from { transform: translate(-12%, 9%) rotate(-15deg) scale(1.2); }
   50% { transform: translate(10%, -9%) rotate(28deg) scale(1.32); }
@@ -522,6 +528,7 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
   @apply flex h-11 w-full cursor-pointer items-center gap-4 rounded-lg px-3 text-sm font-medium hover:bg-accent disabled:cursor-default disabled:opacity-40;
 }
 .node-composer { @apply absolute z-10 flex min-h-[198px] flex-col; }
+.node-composer > :not(textarea) { flex-shrink: 0; }
 .composer-tools { @apply mb-2 flex h-5 items-center text-xs text-muted-foreground; }
 .composer-tools button, .composer-trigger, .composer-run {
   @apply inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2 hover:bg-accent disabled:cursor-default disabled:opacity-35;

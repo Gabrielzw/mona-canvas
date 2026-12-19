@@ -9,11 +9,16 @@ export interface Asset {
   thumbPath: string | null;
   content: string | null;
   tags: string[];
-  meta: { nodeId?: string; width?: number; height?: number; durationSec?: number; sizeBytes?: number };
+  meta: { favorite?: number; nodeId?: string; width?: number; height?: number; durationSec?: number; sizeBytes?: number };
   createdAt: string;
 }
 
 export const library = {
+  favorites: (projectId: string) => invoke<string[]>("favorite_assets", { projectId }),
+  favorite: (projectId: string, id: string, favorite: boolean) => invoke<void>("set_favorite", { projectId, id, favorite }),
+  saveAs: (projectId: string, id: string) => invoke<boolean>("save_asset_as", { projectId, id }),
+  frames: (projectId: string, assetId: string) => invoke<number[]>("video_frames", { projectId, assetId }),
+  still: (projectId: string, assetId: string, seconds: number) => invoke<ImportedMedia>("extract_still", { projectId, assetId, seconds }),
   list: (projectId: string | null) => invoke<Asset[]>("list_library", { projectId }),
   edit: (projectId: string | null, id: string, name: string, tags: string[]) =>
     invoke<void>("edit_asset", { projectId, id, name, tags }),

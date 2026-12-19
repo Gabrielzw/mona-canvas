@@ -6,6 +6,7 @@ export interface ProviderSettings {
   chatUrl: string;
   llm: string;
   image: string;
+  imageLimits: Record<string,number>;
   video: string;
   concurrency: number;
   jik: boolean;
@@ -35,7 +36,9 @@ export interface Task {
   title: string;
   model: string;
   status: keyof typeof statusLabels;
-  progress: number;
+  progress: number | null;
+  batch: { id: string; slot: number; count: number } | null;
+  retryOf: string | null;
   error: string | null;
   createdAt: string;
   finishedAt: string | null;
@@ -44,6 +47,9 @@ export interface Task {
 
 export interface Output {
   id: string;
+  assetId: string | null;
+  prompt: string;
+  params: { template?: string; size?: string; count?: number; videoMode?: string; duration?: number; temperature?: number; frame?: "First" | "Last" | { At: number } };
   nodeId: string;
   filePath: string;
   thumbPath: string | null;
@@ -64,6 +70,38 @@ export const ai = {
   run: (projectId: string, nodeId: string, downstream: boolean) =>
     invoke<number>("run_node", { projectId, nodeId, downstream }),
   cancel: (id: string) => invoke<void>("cancel_task", { id }),
-  retry: (id: string) => invoke<void>("retry_task", { id }),
+  retry: (id: string, queryOriginal: boolean) => invoke<void>("retry_task", { id, queryOriginal }),
   select: (projectId: string, id: string) => invoke<void>("select_output", { projectId, id }),
+  remove: (projectId: string, id: string) => invoke<void>("remove_output", { projectId, id }),
+  notify: (succeeded: number, failed: number) => invoke<void>("notify_generation", { succeeded, failed }),
 };
+
+// Task events and list_tasks are newest first. Retries replace only their slot.
+export function currentBatch(tasks: Task[], latest: Task) {
+  const batch = latest.batch;
+  if (!batch) return [latest];
+  const slots = new Map<number, Task>();
+  for (const task of tasks) {
+    if (task.batch?.id === batch.id && !slots.has(task.batch.slot)) slots.set(task.batch.slot, task);
+  }
+  return [...slots.values()].sort((a,b) => a.batch!.slot - b.batch!.slot);
+}
+
+export function taskHint(error: string) {
+  if (/审核|敏感|违规|safety|content.?policy|moderation|nsfw/i.test(error))
+    return "服务商未通过这次请求，请检查提示词和参考素材。";
+  if (/余额|402|insufficient|quota|balance|credit/i.test(error))
+    return "服务商账户余额不足，请检查余额或更换服务商。";
+  if (/密钥|401|403|api.?key|unauthorized/i.test(error))
+    return "密钥不可用，请到设置里检查。";
+  if (/频繁|429|rate.?limit|too many requests/i.test(error))
+    return "服务商暂时限制了请求，请稍后重试。";
+  if (/超时|中断|timeout|timed out|408|504/i.test(error))
+    return "暂时没收到结果。请先查询原任务或核对服务商记录。";
+  return /上游|磁盘|抽帧|缺少|请先|提示词不能为空/.test(error) ? error : "任务未完成，请检查网络和生成参数后重试。";
+}
+
+export function elapsedTime(task: Task, now: number) {
+  const seconds = Math.max(0, Math.floor(((task.finishedAt ? Date.parse(task.finishedAt) : now) - Date.parse(task.createdAt)) / 1000));
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, "0")).join(":");
+}

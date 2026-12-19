@@ -58,6 +58,80 @@ fn media_file(
 }
 
 #[tauri::command]
+pub async fn video_frames(
+    state: State<'_, AppState>,
+    project_id: String,
+    asset_id: String,
+) -> AppResult<Vec<f64>> {
+    with_media(&state, move |paths, db| {
+        let src = media_file(paths, db, &project_id, &asset_id, "video")?;
+        ffmpeg::frame_times(&src, &paths.cache_dir)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn extract_still(
+    state: State<'_, AppState>,
+    project_id: String,
+    asset_id: String,
+    seconds: f64,
+) -> AppResult<crate::media::ImportedMedia> {
+    with_media(&state, move |paths, db| {
+        if !seconds.is_finite() || seconds < 0. {
+            return Err(AppError::Ai("时间无效".into()));
+        }
+        let src = media_file(paths, db, &project_id, &asset_id, "video")?;
+        let dirs = paths.ensure_project_dirs(&project_id)?;
+        let id = Uuid::new_v4().to_string();
+        let file = dirs.outputs.join(format!("{id}.png"));
+        let thumb = dirs.thumbnails.join(format!("{id}.jpg"));
+        let name = format!("视频帧 {seconds:.3}s.png");
+        let result = (|| {
+            // FFmpeg selects the first frame at or after the seek timestamp.
+            ffmpeg::extract(
+                &src,
+                &file,
+                ffmpeg::Frame::At((seconds - 0.00001).max(0.)),
+                &CancellationToken::new(),
+            )?;
+            let (w, h, _) =
+                crate::media::generate_image_thumbnail(&file, &thumb).map_err(AppError::Ai)?;
+            let size = file.metadata()?.len();
+            let file_path = file.to_string_lossy().into_owned();
+            let thumb_path = thumb.to_string_lossy().into_owned();
+            db.insert_asset(NewAssetRecord {
+                id: &id,
+                scope: "project",
+                project_id: Some(&project_id),
+                kind: "image",
+                file_path: &file_path,
+                thumb_path: Some(&thumb_path),
+                name: &name,
+                meta_json: &serde_json::json!({"width":w,"height":h,"sizeBytes":size}).to_string(),
+            })?;
+            Ok(crate::media::ImportedMedia {
+                asset_id: id,
+                kind: "image".into(),
+                name,
+                file_path,
+                thumb_path: Some(thumb_path),
+                width: Some(w),
+                height: Some(h),
+                duration_sec: None,
+                size_bytes: size,
+            })
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(file);
+            let _ = fs::remove_file(thumb);
+        }
+        result
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn video_duration(
     state: State<'_, AppState>,
     project_id: String,

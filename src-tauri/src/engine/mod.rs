@@ -124,8 +124,8 @@ impl Queue {
         Ok(())
     }
 
-    pub fn retry(&self, id: &str) -> AppResult<()> {
-        let new_id = self.db.retry(id)?;
+    pub fn retry(&self, id: &str, query_original: bool) -> AppResult<()> {
+        let new_id = self.db.retry(id, query_original)?;
         self.emit(&new_id);
         self.notify.notify_one();
         Ok(())
@@ -218,7 +218,7 @@ impl Queue {
         if let Some((video, mode)) = &job.frame {
             let dirs = self.paths.ensure_project_dirs(&t.project_id)?;
             let src = self.media_path(t, video, MediaKind::Video)?;
-            self.db.advance(&t.id, "submitting", 5, None)?;
+            self.db.advance(&t.id, "submitting", -1, None)?;
             self.emit(&t.id);
             let mode = *mode;
             let files = files::Files {
@@ -269,7 +269,7 @@ impl Queue {
         let mut reply = if let Some(id) = &t.external {
             Reply::Submitted(id.clone())
         } else {
-            advance("submitting", 2, None)?;
+            advance("submitting", -1, None)?;
             let mut references = Vec::with_capacity(job.references.len());
             for (media, source) in &job.references {
                 let path = self.media_path(t, source, *media)?;
@@ -293,8 +293,7 @@ impl Queue {
             }
         };
         if let Reply::Submitted(ref remote) = reply {
-            let mut progress = t.progress.clamp(5, 94);
-            advance("polling", progress, Some(remote))?;
+            advance("polling", t.progress.map_or(-1, i16::from), Some(remote))?;
             let delay = Duration::from_secs(if job.kind == Kind::Video { 9 } else { 5 });
             let mut failures = 0;
             let mut immediate = t.external.is_some();
@@ -310,8 +309,7 @@ impl Queue {
                 match p.poll(job.kind, remote).await {
                     Ok(Reply::Waiting(value)) => {
                         failures = 0;
-                        progress = progress.max(value);
-                        advance("polling", progress, None)?;
+                        advance("polling", value.map_or(-1, i16::from), None)?;
                     }
                     Ok(result) => break result,
                     Err(_) if failures < 3 => failures += 1,
@@ -322,7 +320,7 @@ impl Queue {
         if let Reply::Rejected(reason) = reply {
             return self.db.stop(&t.id, Some(&reason), true);
         }
-        advance("downloading", 95, None)?;
+        advance("downloading", -1, None)?;
         let dirs = self.paths.ensure_project_dirs(&t.project_id)?;
         let mut result = files::save(p, dirs, &t.id, job.kind, reply).await?;
         self.db.finish(

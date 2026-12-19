@@ -12,7 +12,7 @@ import { useProjectStore } from "@/stores/project";
 import { useSettingsStore } from "@/stores/settings";
 import type { MonaNode } from "@/types/canvas";
 
-const types = { all: "全部", image: "图片", audio: "音频", video: "视频", text: "提示词" };
+const types = { all: "全部", favorite: "收藏", image: "图片", audio: "音频", video: "视频", text: "提示词" };
 
 export default function AssetsPage() {
   const project = useCanvasStore(s => s.projectId);
@@ -48,7 +48,7 @@ export default function AssetsPage() {
 
   const titles = new Map(nodes.map(n => [n.id, n.data.title]));
   const source = (a: Asset) => a.meta.nodeId ? titles.get(a.meta.nodeId) ?? a.meta.nodeId : "";
-  const shown = items.filter(a => (filter === "all" || filter === a.kind) && matchesAsset(a, query, source(a)));
+  const shown = items.filter(a => (filter === "all" || filter === a.kind || (filter === "favorite" && a.meta.favorite)) && matchesAsset(a, query, source(a)));
 
   async function perform(action: () => Promise<void>) {
     if (busy) return;
@@ -125,7 +125,7 @@ export default function AssetsPage() {
               setGlobal(g); setItems([]); edit(undefined); setQuery(""); setFilter("all"); setError(""); setNotice("");
             }}>{g ? "全局资产" : `项目素材 · ${name ?? "请先打开项目"}`}</button>)}
         </div>
-        {Object.entries(types).filter(([key]) => global || key !== "text").map(([key,label]) =>
+        {Object.entries(types).filter(([key]) => global ? key !== "favorite" : key !== "text").map(([key,label]) =>
           <button key={key} className="rounded-full px-3 py-1.5 hover:bg-muted aria-pressed:bg-accent" aria-pressed={filter === key}
             onClick={() => setFilter(key as keyof typeof types)}>{label}</button>)}
         <label className="flex items-center gap-2 rounded-full border bg-card px-3 py-2">

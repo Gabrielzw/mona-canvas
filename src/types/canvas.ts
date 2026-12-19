@@ -13,6 +13,7 @@ export interface FrameData extends Record<string, unknown> {
 }
 
 export interface AiNodeData extends Record<string, unknown> {
+  count?: number;
   title: string;
   prompt: string;
   model: string;

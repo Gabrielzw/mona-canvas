@@ -161,6 +161,65 @@ pub fn extract(src: &Path, dst: &Path, frame: Frame, cancel: &CancellationToken)
     Ok(())
 }
 
+// Read presentation timestamps without decoding the entire movie. Presentation
+// order may differ from packet order, and variable frame rates are common.
+pub fn frame_times(src: &Path, cache: &Path) -> AppResult<Vec<f64>> {
+    use std::io::{BufRead, BufReader};
+    let index = cache.join(format!("{}.crc", uuid::Uuid::new_v4()));
+    let mut cmd = command()?;
+    local_video(&mut cmd);
+    cmd.arg("-i")
+        .arg(strip_verbatim_prefix(src.to_owned()))
+        .args([
+            "-map",
+            "0:V:0",
+            "-c:v",
+            "copy",
+            "-frames:v",
+            "500001",
+            "-f",
+            "framecrc",
+        ])
+        .arg(&index);
+    let message = "无法读取视频帧时间，请检查视频格式";
+    let result = (|| {
+        execute(cmd, &CancellationToken::new(), 60, message)?;
+        let mut unit = None;
+        let mut times = Vec::new();
+        for line in BufReader::new(std::fs::File::open(&index)?).lines() {
+            let line = line?;
+            if let Some(tb) = line.strip_prefix("#tb 0: ") {
+                unit = tb
+                    .split_once('/')
+                    .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?));
+            } else if !line.starts_with('#') {
+                if let (Some(scale), Some(pts)) = (
+                    unit,
+                    line.split(',')
+                        .nth(2)
+                        .and_then(|s| s.trim().parse::<f64>().ok()),
+                ) {
+                    let time = pts * scale;
+                    if time.is_finite() && time >= 0. {
+                        times.push(time);
+                    }
+                }
+            }
+        }
+        if times.is_empty() {
+            return Err(AppError::Ai(message.into()));
+        }
+        if times.len() > 500000 {
+            return Err(AppError::Ai("视频过长，请先裁剪后逐帧查看".into()));
+        }
+        times.sort_unstable_by(f64::total_cmp);
+        times.dedup();
+        Ok(times)
+    })();
+    let _ = std::fs::remove_file(index);
+    result
+}
+
 pub struct Poster {
     pub width: u32,
     pub height: u32,

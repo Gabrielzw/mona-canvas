@@ -2,37 +2,36 @@ import { AnimatePresence, motion } from "framer-motion";
 import { FolderOpen, ListChecks, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { statusLabels, type Task } from "@/lib/ai";
+import { elapsedTime, statusLabels, type Task } from "@/lib/ai";
+import { TaskFeedback } from "@/components/nodes/TaskFeedback";
 import { openProjectFolder } from "@/lib/ipc";
 import { TRANSITION_PANEL } from "@/lib/motion";
 import { useCanvasStore } from "@/stores/canvas";
 import { runNode, taskAction, useTasks } from "@/stores/tasks";
 import { StoryboardDialog } from "./StoryboardDialog";
 
-function Row({ task, now }: { task: Task; now: number }) {
-  const end = task.finishedAt ? Date.parse(task.finishedAt) : now;
-  const elapsed = Math.max(0, Math.floor((end - Date.parse(task.createdAt)) / 1000));
+function Row({ task, now, superseded }: { task: Task; now: number; superseded: boolean }) {
   const active = !task.finishedAt;
   return (
     <li className="space-y-2 rounded-lg border bg-card p-3 text-xs">
       <div className="flex items-center justify-between gap-3">
-        <span className="truncate font-medium">{task.title}</span>
+        <span className="truncate font-medium">{task.title}{task.batch && ` · 第 ${task.batch.slot+1}/${task.batch.count} 张`}</span>
         <span className={`shrink-0 ${active ? "text-warning" : task.status === "failed" ? "text-destructive" : task.status === "succeeded" ? "text-success" : "text-muted-foreground"}`}>
-          {statusLabels[task.status]} {active && `${task.progress}%`}
+          {statusLabels[task.status]} {active && task.progress !== null && `${task.progress}%`}
         </span>
       </div>
       <div className="flex justify-between gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
         <span className="truncate" title={task.model}>{task.model}</span>
-        <span className="shrink-0">{elapsed}s</span>
+        <span className="shrink-0">{elapsedTime(task,now)}</span>
       </div>
-      {active && <progress className="block h-1 w-full accent-foreground" value={task.progress} max={100} />}
-      {task.error && <p className="select-text break-all text-destructive">{task.error}</p>}
+      {active && task.progress !== null && <progress className="block h-1 w-full accent-foreground" value={task.progress} max={100} />}
+      {!active && task.status !== "succeeded" && <TaskFeedback task={task} superseded={superseded} />}
       <div className="flex items-center justify-between text-[11px] text-muted-foreground">
         {new Date(task.createdAt).toLocaleString()}
-        {task.status !== "succeeded" &&
+        {active &&
           <Button size="xs" className="rounded-full" variant="secondary" onClick={() => taskAction(task)}
-            title={task.kind === "frame" ? "本地抽帧" : active ? "停止本地处理，远端任务可能继续计费" : task.resumable ? "查询原任务，不会再次提交" : "按原参数重新提交，可能产生费用"}>
-            {active ? "取消" : task.kind === "frame" ? "重新抽帧" : task.resumable ? "继续查询" : "重新提交"}
+            title="停止本地处理，远端任务可能继续计费">
+            取消
           </Button>}
       </div>
     </li>
@@ -44,6 +43,7 @@ export function TaskPanel({ projectId }: { projectId: string }) {
   const [now, setNow] = useState(Date.now);
   const tasks = useTasks((s) => s.tasks);
   const pending = tasks.filter((t) => !t.finishedAt).length;
+  const retried = new Set(tasks.map(t => t.retryOf));
   const source = useCanvasStore((s) => s.nodes.find((n) => n.selected && (n.type === "text" || n.type?.endsWith("Input")))?.id);
   useEffect(() => {
     if (!open || !pending) return;
@@ -71,7 +71,7 @@ export function TaskPanel({ projectId }: { projectId: string }) {
           </div>
           <ul className="min-h-0 flex-1 space-y-2 overflow-auto">
             {!tasks.length && <li className="mt-12 text-center text-xs text-muted-foreground">运行节点后，可在这里查看进度</li>}
-            {tasks.map((task) => <Row key={task.id} task={task} now={now} />)}
+            {tasks.map((task) => <Row key={task.id} task={task} now={now} superseded={retried.has(task.id)} />)}
           </ul>
           <p className="text-[11px] text-muted-foreground">取消将停止本地处理。已提交的远端任务可能继续计费。</p>
         </motion.aside>}

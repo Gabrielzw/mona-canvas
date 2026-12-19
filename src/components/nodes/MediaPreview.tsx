@@ -1,4 +1,5 @@
-import { Image, Play, RefreshCw, Square, SquarePlay, Upload } from "lucide-react";
+import { Download, Expand, Heart, Image, Play, RefreshCw, Square, SquarePlay, Upload } from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
 import { useContext, useEffect, useState } from "react";
 import { SingleSelection, useMediaVisibility } from "@/hooks/useMediaVisibility";
 import { importMediaIntoExistingNode } from "@/lib/import-media";
@@ -8,6 +9,10 @@ import { formatBytes, formatDuration } from "@/lib/ports";
 import { queuePoster } from "@/lib/video-thumb";
 import { requestVideoPlayback, stopVideoPlayback, useVideoPlayback } from "@/lib/video-playback";
 import { useCanvasStore } from "@/stores/canvas";
+import { openViewer, usePreferences, useViewer, type Preview } from "@/stores/preview";
+import { toggleFavorite, useTasks } from "@/stores/tasks";
+import { library } from "@/lib/library";
+import { TRANSITION_PANEL } from "@/lib/motion";
 import type { MediaKind, VideoInputNodeData } from "@/types/canvas";
 
 type Kind = "image" | "video";
@@ -17,6 +22,7 @@ interface MediaProps {
   selected: boolean;
   data: VideoInputNodeData;
   generated?: boolean;
+  outputId?: string;
   ratio?: number;
 }
 
@@ -62,7 +68,19 @@ export function EmptyMedia({ id, kind, input, ratio, canUpload = true }: {
   </div>;
 }
 
-export function MediaPreview({ id, kind, selected, data, generated, ratio }: MediaProps) {
+export function MediaTools({ item }: { item: Preview }) {
+  const projectId = useCanvasStore(s => s.projectId);
+  const favorite = useTasks(s => s.favorites.includes(item.assetId));
+  if (!projectId) return null;
+  return <div className="nodrag absolute top-1 left-1 flex rounded-full bg-media/80 p-0.5 opacity-0 group-hover/media:opacity-100 focus-within:opacity-100"
+    onDoubleClick={e => e.stopPropagation()}>
+    <button className="cursor-pointer rounded-full p-1.5 hover:bg-media-foreground/15" title={favorite ? "取消收藏" : "收藏"} onClick={() => void toggleFavorite(item.assetId)}><Heart size={13} fill={favorite ? "currentColor" : "none"} /></button>
+    <button className="cursor-pointer rounded-full p-1.5 hover:bg-media-foreground/15" title="另存为" onClick={() => void library.saveAs(projectId,item.assetId).catch(e => useCanvasStore.getState().showToast(String(e)))}><Download size={13}/></button>
+    <button className="cursor-pointer rounded-full p-1.5 hover:bg-media-foreground/15" title="全屏预览" onClick={() => openViewer(item)}><Expand size={13}/></button>
+  </div>;
+}
+
+export function MediaPreview({ id, kind, selected, data, generated, ratio, outputId }: MediaProps) {
   const [hover, setHover] = useState(false);
   const [failed, setFailed] = useState(false);
   const [poster, setPoster] = useState(data.thumbPath);
@@ -75,6 +93,10 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
   const playing = useVideoPlayback(id);
   const url = visible && (playing || inspect) ? toAssetUrl(data.filePath) : "";
   const asset = data.assetId;
+  const hoverVideo = usePreferences(s => s.hoverVideo);
+  const viewer = useViewer(s => !!s.item);
+  const reduced = useReducedMotion();
+  const item = asset && data.filePath && { nodeId: id, assetId: asset, kind, filePath: data.filePath, title: data.title, outputId };
   useEffect(() => {
     // The sidecar supplies normal covers. Only use a WebView decoder on demand
     // for legacy assets or codecs that did not produce a poster.
@@ -98,7 +120,9 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
   }, [visible, selected, id]);
   const original = !video && inspect && !failed;
   const dimensions = data.width && data.height ? data.width / data.height : undefined;
-  return <div ref={ref} className="node-preview" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+  return <motion.div ref={ref} data-preview-target className="node-preview group/media" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+    initial={generated && !reduced ? { opacity: 0 } : false} animate={{ opacity: 1 }} transition={TRANSITION_PANEL}
+    onDoubleClick={e => { e.preventDefault(); e.stopPropagation(); if (item) openViewer(item); }}
     title={[data.fileName, dimensions && `${data.width}×${data.height}`, formatBytes(data.sizeBytes)].filter(Boolean).join(" · ")}
     style={{ aspectRatio: dimensions || ratio || (video ? 16 / 9 : 1) }}>
     {!visible ? null : video && playing ? <>
@@ -115,11 +139,14 @@ export function MediaPreview({ id, kind, selected, data, generated, ratio }: Med
       {original && <img draggable={false} decoding="async" src={url} alt={data.title} onError={() => {
         setFailed(true); useCanvasStore.getState().showToast("原图无法读取，请检查项目文件或重新导入图片");
       }} />}
+      {video && url && hover && hoverVideo && !reduced && !viewer && <video src={url} muted autoPlay loop playsInline
+        className="pointer-events-none absolute inset-0 size-full object-contain" />}
       {video && <button title="播放视频" className="nodrag relative rounded-full bg-media/70 p-3" onClick={() => {
         useCanvasStore.getState().selectNode(id); requestVideoPlayback(id);
       }}><Play size={16} fill="currentColor" /></button>}
-      {!!data.durationSec && <span className="absolute top-2 left-2 rounded-full bg-media/70 px-2 py-1 font-mono text-[10px]">{formatDuration(data.durationSec)}</span>}
+      {!!data.durationSec && <span className="absolute bottom-2 left-2 rounded-full bg-media/70 px-2 py-1 font-mono text-[10px]">{formatDuration(data.durationSec)}</span>}
       {!generated && <UploadButton id={id} kind={kind} replace />}
     </>}
-  </div>;
+    {item && <MediaTools item={item}/>}
+  </motion.div>;
 }

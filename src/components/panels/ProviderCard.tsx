@@ -131,6 +131,15 @@ function ProviderForm({ initial }: { initial: ProviderInfo }) {
           </label>
         ))}
       </div>
+      <label className="flex items-center gap-2 text-muted-foreground">
+        当前图片模型每批上限
+        <select disabled={!s.image.trim()} className="rounded-lg border bg-card px-2 py-1 font-mono text-foreground"
+          value={s.imageLimits[s.image.trim()] ?? 8}
+          onChange={e => edit({ imageLimits: { ...s.imageLimits, [s.image.trim()]: Number(e.target.value) } })}>
+          {[1,2,4,8].map(n => <option key={n} value={n}>{n} 张</option>)}
+        </select>
+        每张独立请求，按模型名保存上限。
+      </label>
       <details>
         <summary className="cursor-pointer text-muted-foreground hover:text-foreground">高级 · 视频端点与响应字段</summary>
         <div className="mt-3 grid grid-cols-3 gap-3">

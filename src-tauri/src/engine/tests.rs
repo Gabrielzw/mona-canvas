@@ -21,6 +21,8 @@ fn local_frame_jobs_preserve_real_first_middle_last_and_feed_video() {
             "color=red:s=160x90:r=4:d=1[r];color=green:s=160x90:r=4:d=1[g];color=blue:s=160x90:r=4:d=0.25[b];[r][g][b]concat=n=3:v=1:a=0",
             "-c:v","mpeg4"]).arg(&clip).status().unwrap();
     assert!(status.success());
+    let times = ffmpeg::frame_times(&clip, &f.paths.cache_dir).unwrap();
+    assert_eq!(times, (0..9).map(|i| f64::from(i) / 4.).collect::<Vec<_>>());
     let asset = import_project_media(&f.paths, &f.db, &f.project, &clip, None).unwrap();
     assert!(asset.thumb_path.is_some());
     assert_eq!((asset.width, asset.height), (Some(160), Some(90)));
@@ -160,6 +162,80 @@ fn restart_never_reposts_and_cancel_wins_against_completion() {
 }
 
 #[test]
+fn four_images_choose_before_retry_and_keep_pinned_references() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let raw = json!({"schema_version":1,"nodes":[
+        {"id":"a","type":"image","data":{"model":"draw","prompt":"海边","count":4,"size":"3:2"}},
+        {"id":"b","type":"image","data":{"model":"edit","prompt":"夕阳"}}
+    ],"edges":[{"source":"a","target":"b","targetHandle":"reference"}]})
+    .to_string();
+    let settings = Settings::default();
+    assert!(graph::plan(&raw, "a", true, &settings, &[]).is_err());
+    let plans = graph::plan(&raw, "a", false, &settings, &[]).unwrap();
+    assert_eq!(plans.len(), 4);
+    db.enqueue(&f.project, &plans, None).unwrap();
+    let other = graph::plan(&raw, "a", false, &settings, &[]).unwrap();
+    assert!(db.enqueue(&f.project, &other, None).is_err());
+    let finish = |id: &str| {
+        let task = db.task(id).unwrap();
+        db.finish(
+            &task,
+            &db.job(id).unwrap(),
+            "海边",
+            &format!("{id}.png"),
+            None,
+            None,
+        )
+        .unwrap();
+    };
+    let third = &plans[2].id;
+    assert!(db.task(third).unwrap().progress.is_none());
+    db.advance(third, "polling", -1, Some("remote-3")).unwrap();
+    db.stop(third, Some("轮询超时"), false).unwrap();
+    finish(&plans[1].id);
+    finish(&plans[0].id);
+    let picked = &plans[0].id;
+    db.select_output(&f.project, picked).unwrap();
+    finish(&plans[3].id);
+    let outputs = db.outputs(&f.project).unwrap();
+    assert_eq!(outputs.len(), 3);
+    assert_eq!(outputs.iter().find(|o| o.active).unwrap().id, *picked);
+    let downstream = graph::plan(&raw, "b", false, &settings, &outputs).unwrap();
+    let query = db.retry(third, true).unwrap();
+    assert_eq!(
+        db.task(&query).unwrap().external.as_deref(),
+        Some("remote-3")
+    );
+    db.stop(&query, Some("未找到结果"), false).unwrap();
+    let retry = db.retry(&query, false).unwrap();
+    assert!(db.retry(&query, false).is_err());
+    let task = db.task(&retry).unwrap();
+    assert!(task.external.is_none());
+    assert_eq!(task.batch.unwrap().slot, 2);
+    finish(&retry);
+    let results = db.outputs(&f.project).unwrap();
+    assert_eq!(results.len(), 4);
+    assert_eq!(results.iter().filter(|o| o.active).count(), 1);
+    assert_eq!(results.iter().find(|o| o.active).unwrap().id, *picked);
+    assert_eq!(results[0].params["size"], "3:2");
+    db.remove_output(&f.project, picked).unwrap();
+    assert!(db.select_output(&f.project, picked).is_err());
+    let remaining = db.outputs(&f.project).unwrap();
+    assert_eq!(remaining.len(), 3);
+    assert_eq!(remaining.iter().filter(|o| o.active).count(), 1);
+    assert_eq!(
+        db.media_path(
+            &f.project,
+            downstream[0].job.reference.as_ref().unwrap(),
+            "image"
+        )
+        .unwrap(),
+        std::path::PathBuf::from(format!("{picked}.png"))
+    );
+}
+
+#[test]
 fn version_selection_pins_downstream_inputs_and_retry_resumes_remote() {
     let f = Fixture::new();
     let db = &f.db;
@@ -192,7 +268,7 @@ fn version_selection_pins_downstream_inputs_and_retry_resumes_remote() {
     db.advance(&image.id, "downloading", 95, Some("img123"))
         .unwrap();
     db.stop(&image.id, Some("网络中断"), false).unwrap();
-    let retry = db.retry(&image.id).unwrap();
+    let retry = db.retry(&image.id, true).unwrap();
     assert_eq!(db.task(&retry).unwrap().external.as_deref(), Some("img123"));
 }
 
@@ -254,7 +330,7 @@ fn recovered_job_polls_without_post_and_cancellation_releases_slot() {
     let mut cancelled = false;
     loop {
         let t = recv.recv_timeout(Duration::from_secs(5)).unwrap();
-        if t.node_id == "a" && t.progress == 42 && t.status == "polling" {
+        if t.node_id == "a" && t.progress == Some(42) && t.status == "polling" {
             q.cancel(&ids[0]).unwrap();
             cancelled = true;
         }

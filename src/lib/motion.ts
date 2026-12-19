@@ -7,8 +7,10 @@ export const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 export const EASE_IN_OUT = [0.77, 0, 0.175, 1] as const;
 
 export const EASE_OUT_CSS = "cubic-bezier(0.16, 1, 0.3, 1)";
+export const MEDIA_DOUBLE_CLICK_MS = 420;
 
 export const GENERATION_FLOW = {
+  edge: "1.1s",
   drift: "11s",
   tide: "8s",
   sweep: "6s",
