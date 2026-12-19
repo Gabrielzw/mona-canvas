@@ -698,6 +698,100 @@
     color: #141415;
   }
 
+  /* =========================================================
+     2D Soft Aurora Liquid Flow (Nano Banana inspired; no backdrop-blur on nodes)
+     ========================================================= */
+  .liquid-slot {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #0d0f14;
+  }
+  html:not(.dark) .liquid-slot {
+    background: #f3f5fa;
+  }
+  .liquid-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    transition: opacity 380ms var(--ease-out);
+  }
+  .liquid-center-status {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .liquid-center-text {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    color: rgba(235, 238, 246, 0.86);
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
+  }
+  html:not(.dark) .liquid-center-text {
+    color: rgba(28, 34, 48, 0.88);
+    text-shadow: 0 1px 8px rgba(255, 255, 255, 0.72);
+  }
+  .liquid-hover-exit {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    z-index: 3;
+    opacity: 0;
+    transition: opacity 160ms var(--ease-out);
+  }
+  .node-thumb:hover .liquid-hover-exit {
+    opacity: 1;
+  }
+  .liquid-toggle-mini {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: rgba(14, 17, 26, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #f4f6fa;
+    cursor: pointer;
+    transition: background 140ms, border-color 140ms;
+  }
+  .liquid-toggle-mini:hover {
+    background: rgba(250, 251, 253, 0.94);
+    color: #151822;
+    border-color: transparent;
+  }
+  .comp-liquid-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    margin-left: 4px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--card-subtle);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    transition: all 150ms var(--ease-out);
+    white-space: nowrap;
+  }
+  .comp-liquid-pill:hover {
+    color: var(--foreground);
+    border-color: var(--border-active);
+  }
+  .comp-liquid-pill.active {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: transparent;
+  }
+
   /* Polling overlay inside video node */
   .polling-veil {
     position: absolute;
@@ -2958,8 +3052,8 @@
     },
     {
       id: "node-img-1", kind: "imgGen", icon: "imgGen", typeLabel: "IMAGE_GEN",
-      title: "镜头 01 · 首帧", badge: "已完成", badgeClass: "done", x: 582, y: 66, w: 256,
-      model: "flux-pro-1.1", provider: "即客 JIK API", status: "succeeded",
+      title: "镜头 01 · 首帧", badge: "生成中 42%", badgeClass: "polling", x: 582, y: 66, w: 256,
+      model: "flux-pro-1.1", provider: "即客 JIK API", status: "generating", genPct: 42, demoLoop: true, liquidPhase: 0.0,
       seed: "8492014", ratio: "16:9", steps: 28,
       prompt: "Medium close-up, East Asian woman with short dark bob in charcoal trench coat holding clear umbrella, rain-slicked night street, soft cyan rim light and warm amber glow, 35mm anamorphic film grain.",
       versions: [
@@ -2997,7 +3091,7 @@
     {
       id: "node-vid-2", kind: "video", icon: "video", typeLabel: "VIDEO_GEN",
       title: "镜头 02 · 望向高塔", badge: "轮询 68%", badgeClass: "polling", x: 878, y: 392, w: 252,
-      model: "kling-v2-master", provider: "即客 JIK API", status: "polling", progress: 68,
+      model: "kling-v2-master", provider: "即客 JIK API", status: "polling", progress: 68, genPct: 68, demoLoop: true, liquidPhase: 2.35,
       img: IMG.keyframe_02, duration: "00:05.0", res: "1080p · 24fps", seed: "882319",
       prompt: "Sweeping atmospheric camera pan over rooftop railing, fine mist drifting past dark glass monolith tower, calm cinematic pacing.",
       inputs: [{ id: "in-txt", type: "text", label: "运镜词" }, { id: "in-img", type: "image", label: "首帧" }],
@@ -3182,6 +3276,7 @@
           if (state.composerExpanded) composerBackdrop.classList.add("open");
           updateComposerPosition(false);
         }
+        LiquidFlow.ensureLoop();
       });
     } else {
       nodeComposer.classList.remove("open");
@@ -3211,6 +3306,7 @@
     $("#themeIconMoon").style.display = dark ? "none" : "block";
     $$(".theme-choice").forEach(c => c.classList.toggle("active", c.dataset.themeSet === mode));
     renderEdges();
+    if (typeof LiquidFlow !== "undefined") LiquidFlow.renderFrameNow();
   }
 
   $("#btnThemeToggle").addEventListener("click", () => {
@@ -3255,6 +3351,273 @@
   }
 
   /* =========================================================
+     2D Planar Reciprocating Liquid Flow Engine
+     WebGL1 domain-warped fBM + glossy normal lighting, with
+     automatic Canvas2D fallback and persistent canvas reuse.
+     ========================================================= */
+  const LiquidFlow = (() => {
+    const entries = new Map();
+    let rafId = 0;
+    let startTs = performance.now();
+    let pausedBySetting = false;
+    const reducedQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+
+    const VERT_SRC = `
+      attribute vec2 aPos;
+      varying vec2 vUv;
+      void main() {
+        vUv = aPos * 0.5 + 0.5;
+        gl_Position = vec4(aPos, 0.0, 1.0);
+      }
+    `;
+
+    // Soft Nano Banana / Gemini inspired 2D diffused aurora mesh shader:
+    // silky overlapping color clouds gliding & reciprocating smoothly across the plane.
+    const FRAG_SRC = `
+      precision mediump float;
+      varying vec2 vUv;
+      uniform float uTime;
+      uniform float uAspect;
+      uniform float uDark;
+      uniform float uPhase;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float orb(vec2 p, vec2 center, float radius) {
+        vec2 d = p - center;
+        return exp(-dot(d, d) / (radius * radius));
+      }
+
+      void main() {
+        float t = uTime + uPhase;
+        vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
+
+        // Gentle low-frequency fluid swirl (zero harsh noise or creases)
+        vec2 flow = p;
+        flow.x += 0.14 * sin(p.y * 2.8 + t * 0.72) + 0.08 * cos(t * 0.45);
+        flow.y += 0.11 * cos(p.x * 2.3 - t * 0.61) + 0.06 * sin(t * 0.39);
+
+        // 5 reciprocating luminous fluid orbs drifting back and forth
+        vec2 c1 = vec2(sin(t * 0.58) * 0.58 - 0.22, cos(t * 0.43 + 0.4) * 0.26 + 0.10);
+        vec2 c2 = vec2(cos(t * 0.51 + 1.2) * 0.62 + 0.20, sin(t * 0.39 + 0.9) * 0.28 - 0.08);
+        vec2 c3 = vec2(sin(t * 0.46 + 2.5) * 0.54, sin(t * 0.55 + 1.7) * 0.30 + 0.12);
+        vec2 c4 = vec2(cos(t * 0.41 + 3.4) * 0.58 - 0.10, cos(t * 0.49 + 2.1) * 0.24 - 0.14);
+        vec2 c5 = vec2(sin(t * 0.64 + 0.8) * 0.66, sin(t * 0.33) * 0.18);
+
+        float w1 = orb(flow, c1, 0.72);
+        float w2 = orb(flow, c2, 0.74);
+        float w3 = orb(flow, c3, 0.66);
+        float w4 = orb(flow, c4, 0.68);
+        float w5 = orb(flow, c5, 0.56);
+
+        // Subtle sweeping luminous shimmer wave
+        float sweep = 0.5 + 0.5 * sin(t * 0.95 - (vUv.x * 2.1 + vUv.y * 0.85) * 2.1);
+        float glow = smoothstep(0.35, 0.98, sweep);
+
+        // Dark mode: low-key smoked-glass midnight aurora blended into the dark canvas
+        vec3 dBase = vec3(0.050, 0.056, 0.074);
+        vec3 dCol = dBase;
+        dCol = mix(dCol, vec3(0.11, 0.19, 0.34), clamp(w1 * 0.68, 0.0, 1.0)); // Deep slate blue
+        dCol = mix(dCol, vec3(0.21, 0.16, 0.33), clamp(w2 * 0.64, 0.0, 1.0)); // Dusk indigo-plum
+        dCol = mix(dCol, vec3(0.11, 0.24, 0.29), clamp(w3 * 0.56, 0.0, 1.0)); // Muted deep cyan
+        dCol = mix(dCol, vec3(0.26, 0.16, 0.25), clamp(w4 * 0.42, 0.0, 1.0)); // Dusty mauve mist
+        dCol += vec3(0.32, 0.39, 0.52) * (w5 * 0.15 + glow * 0.07);
+        vec2 vp = vUv - 0.5;
+        dCol *= 1.0 - dot(vp, vp) * 0.36;
+
+        // Light mode: airy frosted porcelain with soft watercolor aurora
+        vec3 lBase = vec3(0.945, 0.955, 0.982);
+        vec3 lCol = lBase;
+        lCol = mix(lCol, vec3(0.58, 0.76, 1.00), clamp(w1 * 0.62, 0.0, 1.0));
+        lCol = mix(lCol, vec3(0.76, 0.69, 0.99), clamp(w2 * 0.62, 0.0, 1.0));
+        lCol = mix(lCol, vec3(0.56, 0.87, 0.96), clamp(w3 * 0.54, 0.0, 1.0));
+        lCol = mix(lCol, vec3(0.95, 0.73, 0.86), clamp(w4 * 0.46, 0.0, 1.0));
+        lCol += vec3(1.0, 1.0, 1.0) * (w5 * 0.20 + glow * 0.08);
+
+        vec3 col = mix(lCol, dCol, uDark);
+
+        // Ultra-subtle film dither to eliminate gradient banding
+        col += (hash(gl_FragCoord.xy + fract(t)) - 0.5) * 0.014;
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      }
+    `;
+
+    function compile(gl, type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    }
+
+    function createEntry(nodeId, phase) {
+      const canvas = document.createElement("canvas");
+      canvas.className = "liquid-canvas";
+      canvas.width = 320;
+      canvas.height = 180;
+      canvas.setAttribute("aria-hidden", "true");
+
+      let gl = null, prog = null, locs = null, ctx2d = null;
+      try {
+        gl = canvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power", preserveDrawingBuffer: true })
+          || canvas.getContext("experimental-webgl", { preserveDrawingBuffer: true });
+        if (gl) {
+          const vs = compile(gl, gl.VERTEX_SHADER, VERT_SRC);
+          const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+          if (vs && fs) {
+            prog = gl.createProgram();
+            gl.attachShader(prog, vs);
+            gl.attachShader(prog, fs);
+            gl.linkProgram(prog);
+            if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+              const buf = gl.createBuffer();
+              gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+              gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+              const posLoc = gl.getAttribLocation(prog, "aPos");
+              gl.enableVertexAttribArray(posLoc);
+              gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+              locs = {
+                time: gl.getUniformLocation(prog, "uTime"),
+                aspect: gl.getUniformLocation(prog, "uAspect"),
+                dark: gl.getUniformLocation(prog, "uDark"),
+                phase: gl.getUniformLocation(prog, "uPhase")
+              };
+            } else { gl = null; }
+          } else { gl = null; }
+        }
+      } catch (_) { gl = null; }
+
+      if (!gl) ctx2d = canvas.getContext("2d");
+
+      return { nodeId, phase, canvas, gl, prog, locs, ctx2d, mode: gl ? "webgl" : "2d" };
+    }
+
+    function drawFallback2D(entry, t, isDark) {
+      const { ctx2d: ctx, canvas } = entry;
+      if (!ctx) return;
+      const w = canvas.width, h = canvas.height;
+      ctx.fillStyle = isDark ? "#0d0f14" : "#f1f4fa";
+      ctx.fillRect(0, 0, w, h);
+      const blobs = isDark ? [
+        { bx: 0.30, by: 0.44, r: 0.68, spx: 0.58, spy: 0.43, ax: 0.24, ay: 0.16, c: "rgba(28,48,88,0.68)" },
+        { bx: 0.68, by: 0.54, r: 0.68, spx: -0.51, spy: 0.39, ax: 0.26, ay: 0.18, c: "rgba(54,41,84,0.64)" },
+        { bx: 0.50, by: 0.36, r: 0.58, spx: 0.46, spy: -0.55, ax: 0.25, ay: 0.18, c: "rgba(28,62,74,0.56)" },
+        { bx: 0.44, by: 0.68, r: 0.56, spx: -0.41, spy: 0.49, ax: 0.22, ay: 0.14, c: "rgba(66,41,64,0.42)" }
+      ] : [
+        { bx: 0.30, by: 0.44, r: 0.68, spx: 0.58, spy: 0.43, ax: 0.24, ay: 0.16, c: "rgba(148,194,255,0.65)" },
+        { bx: 0.68, by: 0.54, r: 0.68, spx: -0.51, spy: 0.39, ax: 0.26, ay: 0.18, c: "rgba(196,178,254,0.65)" },
+        { bx: 0.50, by: 0.36, r: 0.58, spx: 0.46, spy: -0.55, ax: 0.25, ay: 0.18, c: "rgba(145,222,246,0.58)" },
+        { bx: 0.44, by: 0.68, r: 0.56, spx: -0.41, spy: 0.49, ax: 0.22, ay: 0.14, c: "rgba(242,188,220,0.48)" }
+      ];
+      const tt = t + entry.phase;
+      blobs.forEach(b => {
+        const x = (b.bx + Math.sin(tt * b.spx) * b.ax) * w;
+        const y = (b.by + Math.cos(tt * b.spy) * b.ay) * h;
+        const g = ctx.createRadialGradient(x, y, 2, x, y, b.r * Math.max(w, h));
+        g.addColorStop(0, b.c);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      });
+    }
+
+    function renderOne(entry, t, isDark) {
+      if (entry.gl && entry.prog && entry.locs) {
+        const gl = entry.gl;
+        gl.viewport(0, 0, entry.canvas.width, entry.canvas.height);
+        gl.useProgram(entry.prog);
+        gl.uniform1f(entry.locs.time, t);
+        gl.uniform1f(entry.locs.aspect, entry.canvas.width / entry.canvas.height);
+        gl.uniform1f(entry.locs.dark, isDark ? 1.0 : 0.0);
+        gl.uniform1f(entry.locs.phase, entry.phase);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      } else {
+        drawFallback2D(entry, t, isDark);
+      }
+    }
+
+    function renderFrameNow(now = performance.now()) {
+      const t = (now - startTs) * 0.001;
+      const isDark = document.documentElement.classList.contains("dark");
+      entries.forEach(entry => {
+        if (entry.canvas.isConnected) renderOne(entry, t, isDark);
+      });
+    }
+
+    function tick(now) {
+      rafId = 0;
+      if (pausedBySetting || reducedQuery.matches || document.hidden || state.view !== "canvas" || entries.size === 0) return;
+      renderFrameNow(now);
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function ensureLoop() {
+      if (pausedBySetting || reducedQuery.matches || document.hidden || state.view !== "canvas" || entries.size === 0) {
+        renderFrameNow();
+        return;
+      }
+      if (!rafId) rafId = requestAnimationFrame(tick);
+    }
+
+    function sync() {
+      const slots = Array.from(document.querySelectorAll("[data-liquid-slot]"));
+      const activeIds = new Set();
+      slots.forEach(slot => {
+        const id = slot.dataset.liquidSlot;
+        const phase = parseFloat(slot.dataset.liquidPhase || "0") || 0;
+        activeIds.add(id);
+        let entry = entries.get(id);
+        if (!entry) {
+          entry = createEntry(id, phase);
+          entries.set(id, entry);
+        } else {
+          entry.phase = phase;
+        }
+        if (entry.canvas.parentElement !== slot) {
+          slot.prepend(entry.canvas);
+        }
+      });
+      // Release unused entries cleanly
+      Array.from(entries.keys()).forEach(id => {
+        if (!activeIds.has(id)) {
+          const entry = entries.get(id);
+          if (entry.gl) {
+            const ext = entry.gl.getExtension("WEBGL_lose_context");
+            if (ext) ext.loseContext();
+          }
+          entry.canvas.remove();
+          entries.delete(id);
+        }
+      });
+      renderFrameNow();
+      ensureLoop();
+    }
+
+    function setPaused(paused) {
+      pausedBySetting = paused;
+      if (paused && rafId) { cancelAnimationFrame(rafId); rafId = 0; renderFrameNow(); }
+      else ensureLoop();
+    }
+
+    function getModes() {
+      const res = {};
+      entries.forEach((v, k) => { res[k] = v.mode; });
+      return res;
+    }
+
+    document.addEventListener("visibilitychange", ensureLoop);
+    if (reducedQuery.addEventListener) reducedQuery.addEventListener("change", ensureLoop);
+
+    return { sync, ensureLoop, renderFrameNow, setPaused, getModes };
+  })();
+  window.__liquidFlow = LiquidFlow;
+
+  /* =========================================================
      Render Nodes
      ========================================================= */
   function getNodeImage(n) {
@@ -3269,7 +3632,7 @@
       const locked = state.lockedNodes.has(n.id);
       let body = "";
 
-      if (n.empty) {
+      if (n.empty && n.status !== "generating") {
         const isVid = n.kind === "video";
         const isImg = n.kind === "imgGen";
         body = `
@@ -3280,6 +3643,27 @@
               ${(isVid || isImg) ? `<button class="pill-btn solid" style="height:28px;font-size:11.5px;padding:0 12px;" data-empty-upload="${n.id}">${isVid ? "上传视频" : "上传图片"}</button>` : ""}
               <button class="pill-btn solid" style="height:28px;font-size:11.5px;padding:0 12px;" data-empty-focus="${n.id}">${isVid ? "生成视频" : isImg ? "生成图片" : "开始编写"}</button>
             </div>
+          </div>
+        `;
+      } else if ((n.kind === "imgGen" || n.kind === "video") && (n.status === "generating" || n.status === "polling")) {
+        const pct = Math.round(n.genPct ?? state.pollingPct ?? 42);
+        const isVid = n.kind === "video";
+        const phase = n.liquidPhase ?? (isVid ? 2.35 : 0.0);
+        const verHtml = n.versions ? `
+          <div class="version-pills">
+            ${n.versions.map((v, i) => `<button class="ver-pill" data-ver-node="${n.id}" data-ver-idx="${i}">${v.v}</button>`).join("")}
+          </div>` : `<span>${isVid ? "预计 18s" : "生成中"}</span>`;
+        body = `
+          <div class="node-thumb">
+            <div class="liquid-slot" data-liquid-slot="${n.id}" data-liquid-phase="${phase}"></div>
+            <div class="liquid-center-status">
+              <span class="liquid-center-text" id="poll-center-${n.id}">生成中 ${pct}%</span>
+            </div>
+            <button class="liquid-toggle-mini liquid-hover-exit" data-stop-liquid="${n.id}" title="停止预览并查看成图">${n.empty ? "完成" : "成图"}</button>
+          </div>
+          <div class="node-foot">
+            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${n.model}</span>
+            ${verHtml}
           </div>
         `;
       } else if (n.kind === "image" || n.kind === "imgGen" || n.kind === "frame") {
@@ -3378,7 +3762,7 @@
               <span class="node-type-ico">${ICONS[n.icon]}</span>
               <span class="node-title">${n.title}</span>
             </div>
-            <span class="node-chip ${n.badgeClass || ""}" ${n.status === "polling" ? 'id="vidPollChip"' : ""}>${n.status === "polling" ? `轮询 ${state.pollingPct}%` : n.badge}</span>
+            <span class="node-chip ${n.badgeClass || ""}" id="poll-chip-${n.id}">${(n.status === "polling" || n.status === "generating") ? `${n.status === "polling" ? "轮询" : "生成中"} ${Math.round(n.genPct ?? state.pollingPct)}%` : n.badge}</span>
           </div>
           <div class="c-node-body">${body}</div>
         </article>
@@ -3389,8 +3773,15 @@
     $$(".c-node").forEach(el => {
       el.addEventListener("pointerdown", onNodePointerDown);
       el.addEventListener("click", (e) => {
-        if (e.target.closest("[data-ver-node]") || e.target.closest("[data-preview-vid]") || e.target.closest("[data-open-export]") || e.target.closest("[data-plus-side]") || e.target.closest("[data-empty-upload]") || e.target.closest("[data-empty-focus]")) return;
+        if (e.target.closest("[data-ver-node]") || e.target.closest("[data-preview-vid]") || e.target.closest("[data-open-export]") || e.target.closest("[data-plus-side]") || e.target.closest("[data-empty-upload]") || e.target.closest("[data-empty-focus]") || e.target.closest("[data-stop-liquid]")) return;
         selectNode(el.dataset.nodeId, true);
+      });
+    });
+
+    $$("[data-stop-liquid]").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        finishNodeGeneration(btn.dataset.stopLiquid);
       });
     });
 
@@ -3424,6 +3815,10 @@
         if (!node) return;
         node.activeVer = Number(btn.dataset.verIdx);
         if (node.versions[node.activeVer].seed) node.seed = node.versions[node.activeVer].seed;
+        node.status = "succeeded";
+        node.badge = "已完成";
+        node.badgeClass = "done";
+        node.demoLoop = false;
         state.selectedNodeId = node.id;
         $("#canvasCountReadout").textContent = `${NODES.length} 节点 · ${EDGES.length} 连线`;
         renderNodes();
@@ -3450,6 +3845,43 @@
 
     requestAnimationFrame(renderEdges);
     renderMinimap();
+    LiquidFlow.sync();
+  }
+
+  function startNodeGeneration(id, loop = false) {
+    const n = NODES.find(x => x.id === id);
+    if (!n || (n.kind !== "imgGen" && n.kind !== "video")) return;
+    n.status = n.kind === "video" ? "polling" : "generating";
+    n.genPct = loop ? 42 : 4;
+    n.demoLoop = loop;
+    n.badge = `${n.kind === "video" ? "轮询" : "生成中"} ${n.genPct}%`;
+    n.badgeClass = "polling";
+    if (typeof n.liquidPhase !== "number") n.liquidPhase = Math.random() * 6.28;
+    renderNodes();
+    renderEdges();
+    if (state.selectedNodeId === id) renderComposer();
+  }
+
+  function finishNodeGeneration(id) {
+    const n = NODES.find(x => x.id === id);
+    if (!n) return;
+    n.status = "succeeded";
+    n.demoLoop = false;
+    n.badge = "已完成";
+    n.badgeClass = "done";
+    if (n.empty) {
+      n.empty = false;
+      n.img = n.kind === "video" ? IMG.keyframe_02 : IMG.keyframe_01;
+      n.duration = n.duration || "00:05.0";
+      n.res = n.res || "1080p · 24fps";
+      n.ratio = n.ratio || "16:9";
+      n.seed = n.seed || String(Math.floor(100000 + Math.random() * 899999));
+      n.metaLeft = n.model;
+    }
+    renderNodes();
+    renderEdges();
+    if (state.selectedNodeId === id) renderComposer();
+    showToast(`已完成「${n.title}」成图预览`);
   }
 
   /* =========================================================
@@ -3756,13 +4188,18 @@
         ? `${n.ratio} · ${n.quality} · ${n.steps || 28}步 · ${n.count}`
         : `温度 ${n.temp} · ${n.format}`;
 
-    const refsHtml = n.versions && n.versions[0]?.img
+    const isLiquidActive = (n.kind === "imgGen" || n.kind === "video") && (n.status === "generating" || n.status === "polling");
+    const liquidTogglePill = (n.kind === "imgGen" || n.kind === "video")
+      ? `<button class="comp-liquid-pill ${isLiquidActive ? "active" : ""}" id="compLiquidToggle" title="切换二维液态流动生成效果"><span class="status-dot ${isLiquidActive ? "warning pulse" : "muted"}"></span>${isLiquidActive ? "液态流中" : "液态预览"}</button>`
+      : "";
+
+    const refsHtml = (n.versions && n.versions[0]?.img
       ? `<span style="font-size:10.5px;color:var(--muted-foreground);margin-right:2px;">版本</span>` +
-        n.versions.map((v, i) => `<button class="composer-ref-thumb ${i === n.activeVer ? "active" : ""}" data-comp-ver="${i}" title="切换至 ${v.v}"><img src="${v.img}" alt="${v.v}"/></button>`).join("")
+        n.versions.map((v, i) => `<button class="composer-ref-thumb ${!isLiquidActive && i === n.activeVer ? "active" : ""}" data-comp-ver="${i}" title="切换至 ${v.v}"><img src="${v.img}" alt="${v.v}"/></button>`).join("")
       : n.versions
         ? `<span style="font-size:10.5px;color:var(--muted-foreground);">版本</span>` +
           n.versions.map((v, i) => `<button class="ver-pill ${i === n.activeVer ? "active" : ""}" data-comp-ver="${i}">${v.v}</button>`).join("")
-        : `<span class="node-type-ico" style="width:19px;height:19px;">${ICONS[n.icon]}</span><span style="font-size:11.5px;font-weight:600;color:var(--foreground-soft);">${n.title}</span><span class="node-chip" style="font-size:9.5px;">${n.empty ? "待生成" : "已连接"}</span>`;
+        : `<span class="node-type-ico" style="width:19px;height:19px;">${ICONS[n.icon]}</span><span style="font-size:11.5px;font-weight:600;color:var(--foreground-soft);">${n.title}</span><span class="node-chip" style="font-size:9.5px;">${n.empty ? "待生成" : "已连接"}</span>`) + liquidTogglePill;
 
     const modes = MODE_OPTIONS[n.kind] || [];
     const models = MODEL_OPTIONS[n.kind] || [];
@@ -3896,7 +4333,18 @@
       ta.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
           e.preventDefault();
-          showToast(`前端演示：已模拟运行「${n.title}」（${n.model}）`);
+          if (n.kind === "imgGen" || n.kind === "video") {
+            if (state.composerExpanded) {
+              state.composerExpanded = false;
+              composerBackdrop.classList.remove("open");
+              nodeComposer.classList.remove("fullscreen");
+            }
+            startNodeGeneration(n.id, false);
+            requestAnimationFrame(() => updateComposerPosition(false));
+            showToast(`已开始模拟生成「${n.title}」（二维液态流动中，无真实 API 请求）`);
+          } else {
+            showToast(`前端演示：已模拟运行「${n.title}」（${n.model}）`);
+          }
         }
       });
     }
@@ -3905,12 +4353,27 @@
       btn.addEventListener("click", () => {
         n.activeVer = Number(btn.dataset.compVer);
         if (n.versions[n.activeVer].seed) n.seed = n.versions[n.activeVer].seed;
+        n.status = "succeeded";
+        n.badge = "已完成";
+        n.badgeClass = "done";
+        n.demoLoop = false;
         renderNodes();
         renderEdges();
         renderComposer();
         showToast(`已切换「${n.title}」输出至 ${n.versions[n.activeVer].v}`);
       });
     });
+
+    const liqBtn = $("#compLiquidToggle");
+    if (liqBtn) {
+      liqBtn.addEventListener("click", () => {
+        if (n.status === "generating" || n.status === "polling") finishNodeGeneration(n.id);
+        else {
+          startNodeGeneration(n.id, true);
+          showToast(`已开启「${n.title}」二维液态流动生成预览`);
+        }
+      });
+    }
 
     $$("[data-comp-pop]").forEach(btn => {
       btn.addEventListener("click", (e) => {
@@ -3953,7 +4416,18 @@
 
     const runBtn = $("#btnCompRun");
     if (runBtn) runBtn.addEventListener("click", () => {
-      showToast(`前端演示：已模拟提交「${n.title}」任务（${n.model} · 无真实 API 请求）`);
+      if (n.kind === "imgGen" || n.kind === "video") {
+        if (state.composerExpanded) {
+          state.composerExpanded = false;
+          composerBackdrop.classList.remove("open");
+          nodeComposer.classList.remove("fullscreen");
+        }
+        startNodeGeneration(n.id, false);
+        requestAnimationFrame(() => updateComposerPosition(false));
+        showToast(`已开始模拟生成「${n.title}」（二维液态流动中，无真实 API 请求）`);
+      } else {
+        showToast(`前端演示：已模拟提交「${n.title}」任务（${n.model} · 无真实 API 请求）`);
+      }
     });
   }
 
@@ -4219,7 +4693,9 @@
 
   $("#toggleMotion").addEventListener("click", (e) => {
     e.currentTarget.classList.toggle("on");
-    showToast(e.currentTarget.classList.contains("on") ? "已模拟开启减弱动态效果" : "已恢复默认动效");
+    const reduced = e.currentTarget.classList.contains("on");
+    LiquidFlow.setPaused(reduced);
+    showToast(reduced ? "已开启减弱动态效果（液态流已静止）" : "已恢复默认动效");
   });
   $("#toggleGpu").addEventListener("click", (e) => {
     e.currentTarget.classList.toggle("on");
@@ -4364,24 +4840,34 @@
     });
   }
 
-  // Gentle live polling demo tick (purely visual)
+  // Gentle live progress tick for generating/polling liquid nodes (purely visual)
   setInterval(() => {
-    state.pollingPct = state.pollingPct >= 94 ? 62 : state.pollingPct + 2;
-    const bar = $("#vidPollBar");
-    const pct = $("#vidPollPct");
-    const chip = $("#vidPollChip");
-    if (bar && pct) {
-      bar.style.width = `${state.pollingPct}%`;
-      pct.textContent = `${state.pollingPct}%`;
-    }
-    if (chip) chip.textContent = `轮询 ${state.pollingPct}%`;
+    let vid2Pct = state.pollingPct;
+    NODES.forEach(n => {
+      if (n.status !== "generating" && n.status !== "polling") return;
+      if (n.demoLoop) {
+        n.genPct = (n.genPct ?? 42) >= 92 ? 32 : (n.genPct ?? 42) + 2;
+      } else {
+        n.genPct = Math.min(100, (n.genPct ?? 0) + 12);
+        if (n.genPct >= 100) {
+          finishNodeGeneration(n.id);
+          return;
+        }
+      }
+      if (n.id === "node-vid-2") vid2Pct = n.genPct;
+      const centerTxt = document.getElementById(`poll-center-${n.id}`);
+      const chip = document.getElementById(`poll-chip-${n.id}`);
+      if (centerTxt) centerTxt.textContent = `生成中 ${Math.round(n.genPct)}%`;
+      if (chip) chip.textContent = `${n.status === "polling" ? "轮询" : "生成中"} ${Math.round(n.genPct)}%`;
+    });
+    state.pollingPct = vid2Pct;
     const task0 = TASKS[0];
     if (task0) {
       task0.progress = state.pollingPct;
       task0.label = `polling · ${state.pollingPct}%`;
     }
     if ($("#tasksDrawer").classList.contains("open")) renderTasks();
-  }, 2400);
+  }, 1100);
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {

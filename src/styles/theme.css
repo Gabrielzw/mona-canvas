@@ -91,6 +91,12 @@
   --radius: 1rem;
   --media: oklch(12% 0 0);
   --media-foreground: oklch(98% 0 0);
+  --flow-base: #eff4fc;
+  --flow-blue: #93bfff;
+  --flow-violet: #bfacfa;
+  --flow-cyan: #8bdff2;
+  --flow-rose: #efbadb;
+  --flow-light: #ffffff80;
 
   /* Light Mode (monochrome base) */
   --background: oklch(99% 0 0);
@@ -430,6 +436,63 @@ html[data-theme-vt="circle"]::view-transition-new(root) {
 .react-flow__node .react-flow__handle[data-extra="true"][data-active="false"] { pointer-events: none; }
 .react-flow__node .react-flow__handle[data-reference="true"] { visibility: hidden; pointer-events: none; }
 .react-flow__node .react-flow__handle:is(:hover,.valid) { @apply bg-primary text-primary-foreground; }
+.dark .generation-flow {
+  --flow-base: #0d1019;
+  --flow-blue: #274574;
+  --flow-violet: #49356b;
+  --flow-cyan: #215462;
+  --flow-rose: #55304d;
+  --flow-light: #a7d5ff24;
+}
+.generation-flow {
+  @apply absolute inset-0 isolate flex items-center justify-center overflow-hidden text-foreground select-none;
+  border-radius: inherit;
+  background: var(--flow-base);
+  text-shadow: 0 1px 8px var(--flow-base);
+}
+/* Only move composited layers; the gradients themselves stay static. */
+.generation-flow::before, .generation-flow::after, .generation-flow > i {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  z-index: -1;
+}
+.generation-flow::before {
+  background:
+    radial-gradient(ellipse 34% 41% at 35% 42%, var(--flow-blue), transparent),
+    radial-gradient(ellipse 34% 41% at 65% 58%, var(--flow-violet), transparent);
+  animation: aurora-drift var(--drift) ease-in-out infinite alternate;
+}
+.generation-flow::after {
+  background:
+    radial-gradient(ellipse 36% 34% at 62% 35%, var(--flow-cyan), transparent),
+    radial-gradient(ellipse 38% 33% at 40% 66%, var(--flow-rose), transparent);
+  opacity: .72;
+  animation: aurora-drift var(--tide) ease-in-out infinite alternate-reverse;
+}
+.generation-flow > i {
+  inset: 0 -50%;
+  background: radial-gradient(ellipse 32% 95% at center, var(--flow-light), transparent);
+  animation: aurora-sweep var(--sweep) ease-in-out infinite alternate;
+}
+.generation-flow::before, .generation-flow::after, .generation-flow > i {
+  animation-delay: var(--phase);
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .generation-flow[data-visible="true"] {
+    &::before, &::after, & > i { animation-play-state: running; }
+  }
+}
+@keyframes aurora-drift {
+  from { transform: translate(-12%, 9%) rotate(-15deg) scale(1.2); }
+  50% { transform: translate(10%, -9%) rotate(28deg) scale(1.32); }
+  to { transform: translate(-6%, 6%) rotate(105deg) scale(1.2); }
+}
+@keyframes aurora-sweep {
+  from { transform: translateX(-35%); }
+  to { transform: translateX(35%); }
+}
 .node-empty {
   @apply flex min-h-40 w-full flex-col items-center justify-center gap-3 text-center text-xs text-muted-foreground select-none;
   max-height: 390px;

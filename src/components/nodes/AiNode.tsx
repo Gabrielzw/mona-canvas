@@ -1,14 +1,34 @@
 import type { Node, NodeProps } from "@xyflow/react";
 import { Bot } from "lucide-react";
-import { memo } from "react";
+import { memo, type CSSProperties } from "react";
+import { useMediaVisibility } from "@/hooks/useMediaVisibility";
 import { useVideoInputs } from "@/hooks/useVideoInputs";
-import { statusLabels } from "@/lib/ai";
+import { statusLabels, type Task } from "@/lib/ai";
+import { GENERATION_FLOW } from "@/lib/motion";
 import { aspectRatio } from "@/lib/node-factory";
 import { useCanvasStore } from "@/stores/canvas";
 import { useTasks } from "@/stores/tasks";
 import type { AiKind, AiNodeData } from "@/types/canvas";
 import { EmptyMedia, MediaPreview } from "./MediaPreview";
 import { NodeShell } from "./NodeShell";
+
+function GenerationFlow({ task }: { task: Task }) {
+  const { ref, visible } = useMediaVisibility();
+  const label = statusLabels[task.status];
+  // Stagger concurrent nodes without restarting the motion on progress updates.
+  const phase = Array.from(task.nodeId).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 97;
+  return <div ref={ref} className="generation-flow" data-visible={visible}
+    role="progressbar" aria-label={label} aria-valuenow={task.progress}
+    style={{
+      "--drift": GENERATION_FLOW.drift, "--tide": GENERATION_FLOW.tide,
+      "--sweep": GENERATION_FLOW.sweep, "--phase": `${-phase / 10}s`,
+    } as CSSProperties}>
+    <i aria-hidden="true" />
+    <span className="relative flex items-baseline gap-1.5 text-[13px] font-medium tracking-wide">
+      {label}<span className="font-mono tabular-nums">{task.progress}%</span>
+    </span>
+  </div>;
+}
 
 function VideoModeBadge({ id }: { id: string }) {
   const { mode, preview, savedMode } = useVideoInputs(id);
@@ -26,13 +46,14 @@ export const AiNode = memo(function AiNode({ id, type, data, selected }: NodePro
   const incoming = useCanvasStore(s => s.edges.some(e => e.target === id));
   const running = task && !task.finishedAt;
   const ratio = aspectRatio(data.size);
-  const status = running ? <span className="font-mono">{statusLabels[task.status]} {task.progress}%</span>
-    : task?.error ? <span title={task.error} className="text-destructive">{statusLabels[task.status]}</span> : null;
+  const status = !running && task?.error ? <span title={task.error} className="text-destructive">{statusLabels[task.status]}</span> : null;
   return <NodeShell id={id} type={type} title={data.title} selected={selected}
     status={<>{type === "video" && <VideoModeBadge id={id} />}{status}</>}>
-    {type === "llm" ? result ? (
-      <div className="nodrag nowheel max-h-80 min-h-48 cursor-text overflow-auto p-4 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">{result.text}</div>
-    ) : <div className="node-empty h-[202px]">
+    {running && type !== "llm" ? (
+      <div className={result ? "node-preview" : "node-empty"} style={{ aspectRatio: ratio || (type === "video" ? 16 / 9 : 1) }} />
+    ) : type === "llm" ? result ? (
+      <div inert={running} className="nodrag nowheel max-h-80 min-h-48 cursor-text overflow-auto p-4 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">{result.text}</div>
+    ) : <div inert={running} className="node-empty h-[202px]">
       <Bot size={21} />
       <span>输入提示词，或连接文本与参考图</span>
       <button className="nodrag node-primary" onClick={() => {
@@ -42,7 +63,7 @@ export const AiNode = memo(function AiNode({ id, type, data, selected }: NodePro
     </div> : result ? (
       <MediaPreview key={result.id} id={id} kind={type} selected={selected} generated ratio={ratio}
         data={{ title: data.title, filePath: result.filePath, thumbPath: result.thumbPath ?? undefined, assetId: result.id }} />
-    ) : <EmptyMedia id={id} kind={type} ratio={ratio} canUpload={!running && !incoming && !data.prompt} />}
-    {running && <progress className="absolute inset-x-3 bottom-1 h-1 w-[calc(100%-24px)] accent-foreground" max={100} value={task.progress} />}
+    ) : <EmptyMedia id={id} kind={type} ratio={ratio} canUpload={!incoming && !data.prompt} />}
+    {running && <GenerationFlow task={task} />}
   </NodeShell>;
 });
