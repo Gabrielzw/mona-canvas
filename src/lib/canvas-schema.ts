@@ -1,4 +1,5 @@
 import type { CanvasDocument, CanvasViewport, MonaEdge, MonaNode } from "@/types/canvas";
+import { wrapGroup } from "./canvas-geometry";
 
 export const CURRENT_CANVAS_SCHEMA_VERSION = 1;
 
@@ -36,6 +37,9 @@ export function cloneGraphSnapshot(nodes: MonaNode[], edges: MonaEdge[]): {
 }
 
 export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyboard?: CanvasDocument["storyboard"], bookmarks?: CanvasDocument["bookmarks"], storyPlan?: CanvasDocument["storyPlan"],cover?:CanvasDocument["cover"]): string {
+  if (nodes.some(n => !Number.isFinite(n.position?.x) || !Number.isFinite(n.position?.y))) {
+    throw new Error("节点坐标无效，请撤销最近的操作或重新定位节点");
+  }
   const doc: CanvasDocument = {
     schema_version: CURRENT_CANVAS_SCHEMA_VERSION,
     nodes: nodes.map(stripNodeEphemeral),
@@ -48,13 +52,34 @@ export function serializeCanvasJson(nodes: MonaNode[], edges: MonaEdge[], storyb
   return JSON.stringify(doc);
 }
 
-export function parseCanvasJson(raw: string): CanvasDocument {
+export function parseCanvasJson(raw: string, onRepair?: (count: number) => void): CanvasDocument {
   const parsed = JSON.parse(raw) as CanvasDocument;
   if (!Array.isArray(parsed?.nodes) || !Array.isArray(parsed.edges)) {
     throw new Error("画布数据损坏，已停止加载以保护原项目");
   }
   if ((parsed.schema_version ?? 1) !== CURRENT_CANVAS_SCHEMA_VERSION) {
     throw new Error("不支持此画布版本，请升级应用后再打开");
+  }
+  // Older versions saved non-finite coordinates as null. Keep each valid axis
+  // and separate lost positions so the affected nodes can be selected again.
+  const repaired = new Set<string>();
+  for (const node of parsed.nodes) {
+    const { x, y } = node.position ?? {};
+    if (Number.isFinite(x) && Number.isFinite(y)) continue;
+    node.position = {
+      x: Number.isFinite(x) ? x : 72 + (repaired.size % 5) * 480,
+      y: Number.isFinite(y) ? y : 112 + Math.floor(repaired.size / 5) * 360,
+    };
+    repaired.add(node.id);
+  }
+  if (repaired.size) {
+    const byId = new Map(parsed.nodes.map(n => [n.id, n]));
+    parsed.nodes = parsed.nodes.map(n => {
+      if (n.type !== "group" || !Array.isArray(n.data.members)
+        || !(repaired.has(n.id) || n.data.members.some(id => repaired.has(id)))) return n;
+      return wrapGroup(n, n.data.members.flatMap(id => byId.get(id) ?? []));
+    });
+    onRepair?.(repaired.size);
   }
   const { storyboard } = parsed;
   if (storyboard !== undefined && (!storyboard || !Array.isArray(storyboard.shots)

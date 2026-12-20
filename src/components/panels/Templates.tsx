@@ -50,7 +50,10 @@ export function TemplateLibrary({ query = "", onOpenProject, onInsert }: {
     try {
       if (!item) {
         const added = await templates.importFile();
-        if (added) setItems(prev => [added, ...prev]);
+        if (added) {
+          setItems(prev => [added, ...prev]);
+          if (added.warning) setError(added.warning);
+        }
       } else if (onInsert) await onInsert(item);
       else if (onOpenProject) onOpenProject(await createFromTemplate(item));
     } catch (e) { setError(String(e)); }

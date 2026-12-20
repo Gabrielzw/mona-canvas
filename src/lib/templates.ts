@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ImportedMedia, MonaEdge, MonaNode, MonaNodeType } from "@/types/canvas";
+import { message, open, save } from "@tauri-apps/plugin-dialog";
+import type { AiNodeData, ImportedMedia, MonaEdge, MonaNode, MonaNodeType } from "@/types/canvas";
 import { bounds, groupMembers } from "./canvas-geometry";
 import { CURRENT_CANVAS_SCHEMA_VERSION } from "./canvas-schema";
 import { createMediaNode, createNode } from "./node-factory";
@@ -16,11 +16,24 @@ export interface TemplateSummary extends TemplateInfo {
   count: number;
   images: number;
   missing: number;
+  warning?: string;
 }
+type PortableData = {
+  [key: string]: string | AiNodeData["cardUses"];
+  providerId?: string;
+  cardUses?: AiNodeData["cardUses"];
+  color?: string;
+};
 interface Workflow extends TemplateInfo {
   schema_version: number;
-  nodes: { type: MonaNodeType; x: number; y: number; width?: number; height?: number; data: Record<string, string> }[];
+  nodes: { type: MonaNodeType; x: number; y: number; width?: number; height?: number; data: PortableData }[];
   edges: { source: number; target: number; port: string }[];
+}
+
+function cardOptions(uses: NonNullable<AiNodeData["cardUses"]>) {
+  return Object.fromEntries(Object.entries(uses).map(([id, { image, outfit }]) => [
+    id, { ...(image !== undefined && { image }), ...(outfit !== undefined && { outfit }) },
+  ]));
 }
 
 export function portableGraph(nodes: MonaNode[], edges: MonaEdge[], selected: boolean, pack: boolean, info: TemplateInfo) {
@@ -34,9 +47,13 @@ export function portableGraph(nodes: MonaNode[], edges: MonaEdge[], selected: bo
     ...info, schema_version: CURRENT_CANVAS_SCHEMA_VERSION,
     nodes: subset.map((n, i) => {
       if (pack && n.type === "imageInput" && n.data.assetId) refs[i] = n.data.assetId;
-      const data: Record<string, string> = {};
+      const data: PortableData = {};
       for (const key of Object.keys(createNode(n.type!, n.position).data)) {
         if (typeof n.data[key] === "string") data[key] = n.data[key];
+      }
+      if (n.type === "llm" || n.type === "image" || n.type === "video") {
+        if (n.data.providerId) data.providerId = n.data.providerId;
+        if (n.data.cardUses) data.cardUses = cardOptions(n.data.cardUses);
       }
       if (n.type === "group" && n.data.color) data.color = n.data.color;
       if (n.type === "image" && n.data.count) data.count = String(n.data.count);
@@ -62,6 +79,10 @@ export function instantiate(graph: Workflow, images: Record<number, ImportedMedi
     const node = images[i] ? createMediaNode(images[i], position) : fresh;
     for (const key of Object.keys(fresh.data)) {
       if (typeof n.data[key] === "string") node.data[key] = n.data[key];
+    }
+    if (node.type === "llm" || node.type === "image" || node.type === "video") {
+      if (n.data.providerId) node.data.providerId = n.data.providerId;
+      if (n.data.cardUses) node.data.cardUses = cardOptions(n.data.cardUses);
     }
     if (node.type === "group" && n.data.color) node.data.color = n.data.color;
     if (node.type === "image" && [1,2,4,8].includes(Number(n.data.count))) node.data.count = Number(n.data.count);
@@ -95,7 +116,8 @@ export const templates = {
     return invoke<TemplateSummary>("export_template", { projectId, path, ...payload });
   },
   async unpack(projectId: string, id: string, existing?: MonaNode[]) {
-    const [graph, images] = await invoke<[Workflow, Record<number, ImportedMedia>]>("unpack_template", { projectId, id });
+    const [graph, images, warning] = await invoke<[Workflow, Record<number, ImportedMedia>, string | null]>("unpack_template", { projectId, id });
+    if (warning) await message(warning, { title: "请检查模板配置", kind: "warning" });
     return instantiate(graph, images, existing);
   },
 };

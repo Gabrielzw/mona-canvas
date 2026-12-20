@@ -66,7 +66,25 @@ pub fn pending(base: &Path) -> AppResult<Option<PathBuf>> {
     Ok(read_config(base)?.pending)
 }
 
-pub fn resolve(base: &Path) -> AppResult<(PathBuf, Option<String>)> {
+pub fn lock(root: &Path) -> AppResult<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).write(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let busy = || AppError::Ai("无法锁定任务队列，请检查工作空间是否已在另一个窗口打开".into());
+    let file = options.open(root.join("queue.lock")).map_err(|_| busy())?;
+    #[cfg(not(windows))]
+    file.try_lock().map_err(|_| busy())?;
+    Ok(file)
+}
+
+pub fn resolve(base: &Path) -> AppResult<(PathBuf, Option<String>, fs::File)> {
+    // Serialize reading the pointer with publishing its replacement. Never retry
+    // a stale source path after another launcher has switched the workspace.
+    let bootstrap = lock(base)?;
     let mut config = read_config(base)?;
     let active = config.active.as_deref().unwrap_or(base);
     if config.active.is_some() && !active.join("app.db").is_file() {
@@ -75,16 +93,23 @@ pub fn resolve(base: &Path) -> AppResult<(PathBuf, Option<String>)> {
             active.display()
         )));
     }
+    let source = if active == base {
+        bootstrap
+    } else {
+        lock(active)?
+    };
     let Some(dst) = config.pending.take() else {
-        return Ok((active.into(), None));
+        return Ok((active.into(), None, source));
     };
     if let Err(err) = copy_workspace(active, &dst) {
         write_config(base, &config)?;
         return Ok((
             active.into(),
             Some(format!("迁移失败，继续使用原目录：{err}")),
+            source,
         ));
     }
+    let target = lock(&dst)?;
     write_config(
         base,
         &Workspace {
@@ -92,7 +117,7 @@ pub fn resolve(base: &Path) -> AppResult<(PathBuf, Option<String>)> {
             pending: None,
         },
     )?;
-    Ok((dst, None))
+    Ok((dst, None, target))
 }
 
 pub fn copy_workspace(src: &Path, dst: &Path) -> AppResult<()> {
@@ -238,8 +263,8 @@ mod tests {
         assert!(schedule(src, src, Some(paths.projects_dir.clone())).is_err());
         let dest = schedule(src, src, Some(temp.clone())).unwrap().unwrap();
         assert!(!dest.exists());
-        assert_eq!(resolve(src).unwrap(), (dest.clone(), None));
-        assert_eq!(resolve(src).unwrap(), (dest.clone(), None));
+        assert_eq!(resolve(src).unwrap().0, dest);
+        assert_eq!(resolve(src).unwrap().0, dest);
         let migrated = Database::open(&dest.join("app.db")).unwrap();
         let copy = migrated.get_project(&project.id).unwrap();
         let new_path = copy.cover_path.unwrap();
@@ -267,10 +292,10 @@ mod tests {
         let src = &paths.data_root;
         schedule(src, src, Some(temp.clone())).unwrap();
         schedule(src, src, None).unwrap();
-        assert_eq!(resolve(src).unwrap(), (src.clone(), None));
+        assert_eq!(resolve(src).unwrap().0, *src);
         let dest = schedule(src, src, Some(temp.clone())).unwrap().unwrap();
         fs::write(&dest, b"existing").unwrap();
-        let (active, error) = resolve(src).unwrap();
+        let (active, error, _) = resolve(src).unwrap();
         assert!(error.is_some());
         assert_eq!(active, *src);
         assert_eq!(fs::read(dest).unwrap(), b"existing");

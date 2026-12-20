@@ -20,7 +20,6 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 pub struct Queue {
-    #[cfg(windows)]
     _workspace_lock: std::fs::File,
     db: Database,
     paths: DataPaths,
@@ -36,29 +35,25 @@ impl Drop for Queue {
 }
 
 impl Queue {
-    pub fn start(
+    #[cfg(test)]
+    fn start(
         db: Database,
         paths: DataPaths,
         publish: impl Fn(Task) + Send + Sync + 'static,
     ) -> AppResult<Arc<Self>> {
-        // Two desktop processes must not both recover and submit the same queue.
-        #[cfg(windows)]
-        let workspace_lock = {
-            use std::os::windows::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .share_mode(0)
-                .open(paths.data_root.join("queue.lock"))
-                .map_err(|_| {
-                    AppError::Ai("无法锁定任务队列，请检查工作空间是否已在另一个窗口打开".into())
-                })?
-        };
+        let lock = crate::workspace::lock(&paths.data_root)?;
+        Self::start_locked(db, paths, lock, publish)
+    }
+
+    pub(crate) fn start_locked(
+        db: Database,
+        paths: DataPaths,
+        workspace_lock: std::fs::File,
+        publish: impl Fn(Task) + Send + Sync + 'static,
+    ) -> AppResult<Arc<Self>> {
         db.recover()?;
         let notify = Arc::new(Notify::new());
         let queue = Arc::new(Self {
-            #[cfg(windows)]
             _workspace_lock: workspace_lock,
             db,
             paths,
@@ -227,6 +222,15 @@ impl Queue {
     }
 
     fn dispatch(self: &Arc<Self>) -> AppResult<()> {
+        // Older queues can list a dependant before its parent. Revisit waiters
+        // only when this pass has made a terminal change.
+        while self.dispatch_pass()? {}
+        Ok(())
+    }
+
+    fn dispatch_pass(self: &Arc<Self>) -> AppResult<bool> {
+        let mut waiting = false;
+        let mut failed = false;
         for t in self.db.tasks(None)? {
             let mut active = self.running.lock().unwrap();
             if active.contains_key(&t.id) {
@@ -236,15 +240,20 @@ impl Queue {
                 Ok(job) => job,
                 Err(_) => {
                     self.db.stop(&t.id, Some("任务参数损坏"), false)?;
+                    failed = true;
                     self.emit(&t.id);
                     continue;
                 }
             };
             match self.db.readiness(&job)? {
-                Readiness::Waiting => continue,
+                Readiness::Waiting => {
+                    waiting = true;
+                    continue;
+                }
                 Readiness::Blocked => {
                     self.db
                         .stop(&t.id, Some("上游失败或取消，请从上游重新运行"), false)?;
+                    failed = true;
                     self.emit(&t.id);
                     continue;
                 }
@@ -280,7 +289,7 @@ impl Queue {
                 queue.notify.notify_one();
             });
         }
-        Ok(())
+        Ok(waiting && failed)
     }
 
     fn media_path(

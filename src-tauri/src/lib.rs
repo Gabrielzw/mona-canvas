@@ -36,7 +36,13 @@ pub struct AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let data_paths = resolve_data_paths().expect("failed to resolve writable data directory");
+    let (data_paths, workspace_lock) = match resolve_data_paths() {
+        Ok(workspace) => workspace,
+        Err(err) => {
+            eprintln!("无法打开工作空间：{err}");
+            return;
+        }
+    };
     let logs_dir = data_paths.logs_dir.clone();
 
     let log_plugin = tauri_plugin_log::Builder::new()
@@ -85,9 +91,14 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            let queue = engine::Queue::start(db.clone(), data_paths.clone(), move |task| {
-                let _ = handle.emit("task-changed", task);
-            })?;
+            let queue = engine::Queue::start_locked(
+                db.clone(),
+                data_paths.clone(),
+                workspace_lock,
+                move |task| {
+                    let _ = handle.emit("task-changed", task);
+                },
+            )?;
             app.manage(queue);
             app.manage(ExportState::default());
             app.manage(AppState { data_paths, db });

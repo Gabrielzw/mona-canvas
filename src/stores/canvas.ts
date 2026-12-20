@@ -38,7 +38,7 @@ let toastTimer: number | null = null;
 let dragStartSnapshot: GraphSnapshot | null = null;
 const resizeStartSnapshots = new Map<string, GraphSnapshot>();
 let dragMembers = new Map<string, MonaNode>();
-const pendingEditSnapshots = new Map<string, GraphSnapshot>();
+const pendingEdits = new Map<string, { before: MonaNode; keys: Set<string> }>();
 let session = 0;
 let saveChain = Promise.resolve(true);
 
@@ -55,6 +55,20 @@ function clearSaveTimer(): void {
 }
 
 function pushPast(past: GraphSnapshot[], snap: GraphSnapshot): GraphSnapshot[] {
+  // A concurrent action (e.g. a finished import) must not capture drafts.
+  // Snapshots are detached from live nodes, so restore only uncommitted fields.
+  for (const [id, { before, keys }] of pendingEdits) {
+    if (!keys.size) continue;
+    const node = snap.nodes.find(n => n.id === id && n.type === before.type);
+    if (!node) continue;
+    for (const key of keys) {
+      if (Object.hasOwn(before.data, key)) node.data[key] = before.data[key];
+      else delete node.data[key];
+    }
+    if (keys.has("size") && (node.type === "image" || node.type === "video")) {
+      node.style = { ...node.style, width: before.style?.width };
+    }
+  }
   const next = [...past, snap];
   return next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
 }
@@ -208,14 +222,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   toast: null,
 
   loadProject: (detail) => {
-    const doc = parseCanvasJson(detail.canvasJson);
+    let repaired = 0;
+    const doc = parseCanvasJson(detail.canvasJson, count => { repaired = count; });
     if (detail.schemaVersion > CURRENT_CANVAS_SCHEMA_VERSION) throw new Error("请升级应用后再打开此项目");
     clearSaveTimer();
     session++;
     dragStartSnapshot = null;
     dragMembers.clear();
     resizeStartSnapshots.clear();
-    pendingEditSnapshots.clear();
+    pendingEdits.clear();
     const viewport = parseViewportJson(detail.viewportJson);
     set({
       projectId: detail.id,
@@ -235,6 +250,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       clipboard: null,
       toast: null,
     });
+    if (repaired) get().showToast(`已修复 ${repaired} 个节点的异常坐标，请检查布局`);
   },
 
   reset: () => {
@@ -243,7 +259,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     dragStartSnapshot = null;
     dragMembers.clear();
     resizeStartSnapshots.clear();
-    pendingEditSnapshots.clear();
+    pendingEdits.clear();
     set({
       projectId: null,
       storyboard: undefined,
@@ -587,9 +603,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   beginNodeEdit: (id) => {
-    if (pendingEditSnapshots.has(id)) return;
-    const { nodes, edges } = get();
-    pendingEditSnapshots.set(id, cloneGraphSnapshot(nodes, edges));
+    if (pendingEdits.has(id)) return;
+    const before = get().nodes.find(n => n.id === id);
+    if (before) pendingEdits.set(id, { before, keys: new Set() });
   },
 
   updateNodeData: (id, patch, options) => {
@@ -598,6 +614,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const { nodes, edges, past } = get();
     if (!nodes.some((node) => node.id === id)) return;
     const snap = recordHistory ? cloneGraphSnapshot(nodes, edges) : null;
+    const edit = pendingEdits.get(id);
+    if (edit && !recordHistory) {
+      for (const key of Object.keys(patch)) edit.keys.add(key);
+    }
     const nextNodes = nodes.map((node) => {
       if (node.id !== id) return node;
       const next = { ...node, data: { ...node.data, ...patch } } as MonaNode;
@@ -615,16 +635,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   commitNodeEdit: (id) => {
-    const snap = pendingEditSnapshots.get(id);
-    if (!snap) return;
-    pendingEditSnapshots.delete(id);
-    const { nodes, past } = get();
-    const prevNode = snap.nodes.find((n) => n.id === id);
-    const currNode = nodes.find((n) => n.id === id);
-    if (prevNode && currNode && JSON.stringify(prevNode.data) !== JSON.stringify(currNode.data)) {
-      set({ past: pushPast(past, snap), future: [] });
-      get().scheduleSave();
-    }
+    const edit = pendingEdits.get(id);
+    if (!edit) return;
+    const { nodes, edges, past } = get();
+    const current = nodes.find(n => n.id === id && n.type === edit.before.type);
+    const changed = current && [...edit.keys].some(key =>
+      JSON.stringify(edit.before.data[key]) !== JSON.stringify(current.data[key]));
+    const history = changed ? pushPast(past, cloneGraphSnapshot(nodes, edges)) : null;
+    pendingEdits.delete(id);
+    if (!history) return;
+    set({ past: history, future: [] });
+    get().scheduleSave();
   },
 
   copySelected: () => {
@@ -644,8 +665,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const snap = cloneGraphSnapshot(nodes, edges);
     const idMap = new Map<string, string>();
     const group = clipboard.nodes.find(n => n.type === "group");
-    const offset = group ? Math.max(...nodes.map(n => bounds(n).x+bounds(n).width)) + 96
-      - Math.min(...clipboard.nodes.map(n => n.position.x)) : 36;
+    let offset = group ? 0 : 36;
+    if (group && nodes.length) {
+      const right = Math.max(...nodes.map(bounds).map(b => b.x + b.width));
+      offset = right + 96 - Math.min(...clipboard.nodes.map(n => n.position.x));
+    }
 
     const pastedNodes = clipboard.nodes.map((node) => {
       const suffix =
@@ -714,7 +738,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (past.length === 0) return;
     const previous = past[past.length - 1];
     const current = cloneGraphSnapshot(nodes, edges);
-    pendingEditSnapshots.clear();
+    pendingEdits.clear();
     set({
       nodes: previous.nodes,
       edges: previous.edges,
@@ -729,7 +753,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (future.length === 0) return;
     const next = future[0];
     const current = cloneGraphSnapshot(nodes, edges);
-    pendingEditSnapshots.clear();
+    pendingEdits.clear();
     set({
       nodes: next.nodes,
       edges: next.edges,

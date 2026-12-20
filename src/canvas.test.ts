@@ -63,6 +63,32 @@ it("splits a board, connects a tile to a video and copies only its group with re
   expect(state().nodes).toEqual([text]);
 });
 
+it("pastes a group on an emptied canvas and saves finite coordinates and remapped members", async () => {
+  state().addNodes([createNode("image", { x: 480, y: 24 })]);
+  state().selectAll();
+  state().groupSelection();
+  const positions = state().nodes.map(n => n.position);
+  state().selectAll();
+  state().copySelected();
+  state().deleteSelected();
+  expect(state().nodes).toHaveLength(0);
+  state().pasteClipboard();
+  expect(await state().saveNow()).toBe(true);
+  const { nodes } = parseCanvasJson(vi.mocked(saveProjectCanvas).mock.calls[0][0].canvasJson);
+  expect(nodes.map(n => n.position)).toEqual(positions);
+  expect(nodes[2].data.members).toEqual([nodes[0].id, nodes[1].id]);
+  expect(nodes[0].id).not.toBe(text.id);
+});
+
+it("rejects non-finite positions on save and repairs already damaged coordinates on load", () => {
+  const broken = { ...text, position: { x: -Infinity, y: 42 } };
+  expect(() => serializeCanvasJson([broken], [])).toThrow("坐标");
+  const repaired = parseCanvasJson(JSON.stringify({ nodes: [broken, createNode("note", pos)], edges: [] }));
+  expect(Number.isFinite(repaired.nodes[0].position.x)).toBe(true);
+  expect(repaired.nodes[0].position.y).toBe(42);
+  expect(repaired.nodes[1].position).toEqual(pos);
+});
+
 it("keeps books across layout undo and scopes them to the current project",async()=>{
   state().addNodes([createNode("image",pos),createNode("video",pos)]);
   const marks=[{name:"第二镜",x:-123,y:100,zoom:0.5}];
@@ -306,6 +332,22 @@ it("exports group contents without runtime data and remaps only internal edges o
   expect(() => instantiate(graph, {})).toThrow("不兼容");
 });
 
+it("round-trips the selected provider and text-only card overrides without credentials", () => {
+  const image = createNode("image", pos);
+  const providerId = crypto.randomUUID();
+  const card = crypto.randomUUID();
+  Object.assign(image.data, {
+    prompt: "@小雨 走进雨中", providerId, model: "custom", apiKey: "forbidden",
+    cardUses: { [card]: { image: -1, outfit: "黄雨衣", apiKey: "hidden" } },
+  });
+  const { graph } = portableGraph([image], [], false, false, { name: "雨夜", description: "", recommended: "" });
+  const raw = JSON.stringify(graph);
+  expect(raw).not.toMatch(/apiKey|forbidden|hidden/);
+  expect(instantiate(JSON.parse(raw), {}).nodes[0].data).toMatchObject({
+    providerId, model: "custom", cardUses: { [card]: { image: -1, outfit: "黄雨衣" } },
+  });
+});
+
 it("combines exact tags with node name and partial text", () => {
   const asset = { name: "风景.png", tags: ["场景", "Dark"], meta: {} } as Asset;
   expect(matchesAsset(asset, "#dark 镜头 风景", "镜头02")).toBe(true);
@@ -454,6 +496,37 @@ it("commits one step per group drag or resize, including top-left changes", () =
   expect(state().nodes[0].position.x).toBe(20);
   state().undo();
   expect(state().nodes[1].position.x).toBe(0);
+});
+
+it("undoes a committed draft before an intervening insertion and redoes both in order", () => {
+  state().beginNodeEdit(text.id);
+  state().updateNodeData(text.id, { text: "草稿" });
+  const other = createNode("image", pos);
+  state().addNodes([other]);
+  state().updateNodeData(text.id, { text: "定稿" });
+  state().commitNodeEdit(text.id);
+  expect(state().past).toHaveLength(2);
+  state().undo();
+  expect(state().nodes.map(n => n.id)).toEqual([text.id, other.id]);
+  expect(state().nodes[0].data.text).toBe(text.data.text);
+  state().undo();
+  expect(state().nodes).toEqual([text]);
+  state().redo();
+  expect(state().nodes[1].id).toBe(other.id);
+  expect(state().nodes[0].data.text).toBe(text.data.text);
+  state().redo();
+  expect(state().nodes[0].data.text).toBe("定稿");
+});
+
+it("keeps independent property commits on the same node separate from an open draft", () => {
+  state().beginNodeEdit(text.id);
+  state().updateNodeData(text.id, { text: "内容" });
+  state().updateNodeData(text.id, { title: "标题" }, { recordHistory: true });
+  state().commitNodeEdit(text.id);
+  state().undo();
+  expect(state().nodes[0].data).toEqual({ ...text.data, title: "标题" });
+  state().undo();
+  expect(state().nodes).toEqual([text]);
 });
 
 it("persists keyboard movement without pushing stale blur history after undo", () => {

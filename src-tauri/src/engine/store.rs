@@ -7,7 +7,10 @@ use crate::{
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 use uuid::Uuid;
 
 #[derive(Clone, Serialize)]
@@ -186,8 +189,43 @@ impl Database {
         )? == 1)
     }
 
+    // Only "query original" carries the original usage ID across retries.
+    // A new generation of the same node must never satisfy a pinned input.
+    fn retry_inputs(
+        &self,
+        project: &str,
+        job: &mut Job,
+        selected: &HashMap<String, String>,
+        ready: &mut HashSet<String>,
+    ) -> AppResult<()> {
+        let mut replacements = HashMap::new();
+        let conn = self.conn.lock().unwrap();
+        let mut recovered = conn.prepare(
+            "SELECT result.id FROM tasks original JOIN tasks result
+             ON result.project_id=original.project_id AND result.node_id=original.node_id
+             AND result.provider=original.provider AND result.external_task_id=original.external_task_id
+             AND json_extract(result.input_json,'$.usage_id')=COALESCE(json_extract(original.input_json,'$.usage_id'),original.id)
+             JOIN node_outputs o ON o.id=result.id AND json_extract(o.params_json,'$.removed') IS NOT 1
+             WHERE original.id=?1 AND original.project_id=?2 AND result.status='succeeded'"
+        )?;
+        for dep in &job.dependencies {
+            if let Some(new) = selected.get(dep) {
+                replacements.insert(dep.clone(), new.clone());
+            } else if conn.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND project_id=?2 AND status='succeeded')",
+                params![dep,project], |r| r.get::<_,bool>(0))? {
+                ready.insert(dep.clone());
+            } else if let Some(found) = recovered.query_row(params![dep,project], |r| r.get::<_, String>(0)).optional()? {
+                ready.insert(found.clone());
+                replacements.insert(dep.clone(), found);
+            } else {
+                return Err(AppError::Ai(format!("「{}」需要先找回上游结果、同时勾选失败的上游，或从画布重新运行", job.title)));
+            }
+        }
+        job.remap_dependencies(&replacements);
+        Ok(())
+    }
+
     pub fn retry_selected(&self, project: &str, ids: &[String]) -> AppResult<Vec<Plan>> {
-        use std::collections::HashMap;
         let replacements: HashMap<_, _> = ids
             .iter()
             .map(|id| (id.clone(), Uuid::new_v4().to_string()))
@@ -196,6 +234,7 @@ impl Database {
             return Err(AppError::Ai("请选择要重试的失败任务".into()));
         }
         let mut plans = Vec::new();
+        let mut ready = HashSet::new();
         for id in ids {
             let task = self.task(id)?;
             if task.project_id != project || task.status != "failed" {
@@ -213,15 +252,7 @@ impl Database {
                 }
                 job.settings = current.clone();
             }
-            for dep in &job.dependencies {
-                if !replacements.contains_key(dep) && self.task(dep)?.status != "succeeded" {
-                    return Err(AppError::Ai(format!(
-                        "「{}」需要同时勾选失败的上游，或从画布重新运行",
-                        job.title
-                    )));
-                }
-            }
-            job.remap_dependencies(&replacements);
+            self.retry_inputs(project, &mut job, &replacements, &mut ready)?;
             job.retry_of = Some(id.clone());
             plans.push(Plan {
                 id: replacements[id].clone(),
@@ -229,7 +260,7 @@ impl Database {
                 job,
             });
         }
-        Ok(plans)
+        super::graph::dependency_order(plans, ready)
     }
 
     pub fn retry(&self, id: &str, query_original: bool) -> AppResult<String> {
@@ -248,9 +279,12 @@ impl Database {
         if query_original && t.external.is_none() {
             return Err(AppError::Ai("没有可查询的原任务编号".into()));
         }
-        if !matches!(self.readiness(&job)?, Readiness::Ready) {
-            return Err(AppError::Ai("请从失败的上游节点重新运行下游".into()));
-        }
+        self.retry_inputs(
+            &t.project_id,
+            &mut job,
+            &HashMap::new(),
+            &mut HashSet::new(),
+        )?;
         let current = self.site(&job.settings.id)?.settings;
         if job.frame.is_none() && current.url(job.kind == Kind::Llm) != job.url() {
             return Err(AppError::Ai(

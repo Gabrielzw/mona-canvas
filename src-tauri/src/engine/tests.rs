@@ -12,6 +12,45 @@ struct Fixture {
 }
 
 #[test]
+fn busy_workspace_defers_migration_and_cannot_duplicate_a_claim() {
+    use crate::{config::open_data_paths, workspace};
+    let f = Fixture::new();
+    let root = &f.paths.data_root;
+    let parent = std::env::temp_dir().join(format!("mona-target-{}", Uuid::new_v4()));
+    std::fs::create_dir(&parent).unwrap();
+    let (_, running) = open_data_paths(root.clone()).unwrap();
+    let plans = graph::plan(&f.graph(), "llm", false, &Settings::default(), &[]).unwrap();
+    f.db.enqueue(&f.project, &plans, None).unwrap();
+    let dest = workspace::schedule(root, root, Some(parent.clone()))
+        .unwrap()
+        .unwrap();
+    assert!(open_data_paths(root.clone()).is_err());
+    assert!(!dest.exists());
+    assert_eq!(workspace::pending(root).unwrap().as_ref(), Some(&dest));
+    assert!(f.db.claim(&plans[0].id).unwrap());
+    drop(running);
+    let (paths, migrated) = open_data_paths(root.clone()).unwrap();
+    assert_eq!(paths.data_root, dest);
+    assert!(open_data_paths(root.clone()).is_err());
+    assert!(workspace::pending(root).unwrap().is_none());
+    // On later switches, the bootstrap directory and the busy source differ.
+    let next_parent = parent.join("next");
+    std::fs::create_dir(&next_parent).unwrap();
+    let next = workspace::schedule(root, &dest, Some(next_parent))
+        .unwrap()
+        .unwrap();
+    assert!(open_data_paths(root.clone()).is_err());
+    assert!(!next.exists());
+    assert_eq!(workspace::pending(root).unwrap(), Some(next));
+    let db = Database::open(&paths.db_path).unwrap();
+    db.recover().unwrap();
+    assert!(!db.claim(&plans[0].id).unwrap());
+    drop(db);
+    drop(migrated);
+    std::fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
 fn cards_freeze_project_overrides_and_check_limits_before_submission() {
     use crate::db::cards::Card;
     let f = Fixture::new();
@@ -106,6 +145,97 @@ fn pause_stops_only_new_submissions_and_retry_relinks_only_selected_failures() {
     db.enqueue(&f.project, &retry, None).unwrap();
     assert_eq!(db.tasks(None).unwrap().len(), 2);
     assert!(db.enqueue(&f.project, &all, None).is_err());
+}
+
+#[test]
+fn newest_first_retry_propagates_failure_even_in_an_old_reversed_queue() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let jobs = graph::plan(&f.graph(), "llm", true, &Settings::default(), &[]).unwrap();
+    db.enqueue(&f.project, &jobs, None).unwrap();
+    for job in &jobs {
+        db.stop(&job.id, Some("failed"), false).unwrap();
+    }
+    let ids = db
+        .tasks(Some(&f.project))
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect::<Vec<_>>();
+    let mut retry = db.retry_selected(&f.project, &ids).unwrap();
+    assert_eq!(
+        retry.iter().map(|p| p.node.as_str()).collect::<Vec<_>>(),
+        ["llm", "image", "video"]
+    );
+    retry.reverse();
+    db.enqueue(&f.project, &retry, None).unwrap();
+    db.stop(&retry[2].id, Some("failed again"), false).unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    let _queue = Queue::start(db.clone(), f.paths.clone(), move |t| {
+        let _ = send.send((t.node_id, t.status));
+    })
+    .unwrap();
+    for node in ["image", "video"] {
+        assert_eq!(
+            recv.recv_timeout(Duration::from_secs(3)).unwrap(),
+            (node.into(), "failed".into())
+        );
+    }
+    assert!(db.tasks(None).unwrap().is_empty());
+}
+
+#[test]
+fn downstream_retry_uses_only_the_recovered_remote_result() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let jobs = graph::plan(&f.graph(), "llm", true, &Settings::default(), &[]).unwrap();
+    db.enqueue(&f.project, &jobs, None).unwrap();
+    let (text, image, video) = (&jobs[0].id, &jobs[1].id, &jobs[2].id);
+    let finish = |id: &str, path: &str| {
+        db.finish(
+            &db.task(id).unwrap(),
+            &db.job(id).unwrap(),
+            "test",
+            path,
+            None,
+            None,
+        )
+        .unwrap();
+    };
+    finish(text, "text.txt");
+    db.submitted(image, "remote", None).unwrap();
+    db.stop(image, Some("timeout"), false).unwrap();
+    db.stop(video, Some("blocked"), false).unwrap();
+    let mut other = graph::plan(
+        &f.graph(),
+        "image",
+        false,
+        &Settings::default(),
+        &db.outputs(&f.project).unwrap(),
+    )
+    .unwrap();
+    db.enqueue(&f.project, &other, None).unwrap();
+    db.submitted(&other[0].id, "remote", None).unwrap();
+    finish(&other[0].id, "other.png");
+    assert!(db.retry(video, false).is_err());
+    let first = db.retry(image, true).unwrap();
+    db.stop(&first, Some("timeout"), false).unwrap();
+    let recovered = db.retry(&first, true).unwrap();
+    finish(&recovered, "found.png");
+    other[0].id = Uuid::new_v4().to_string();
+    db.enqueue(&f.project, &other, None).unwrap();
+    finish(&other[0].id, "later.png");
+    let batch = db
+        .retry_selected(&f.project, std::slice::from_ref(video))
+        .unwrap();
+    let single = db.retry(video, false).unwrap();
+    for job in [&batch[0].job, &db.job(&single).unwrap()] {
+        assert_eq!(job.dependencies, [recovered.clone()]);
+        assert!(matches!(&job.first, Some(MediaSource::Output(id)) if id == &recovered));
+        assert!(matches!(&job.last, Some(MediaSource::Output(id)) if id == &recovered));
+    }
+    assert_eq!(db.task(image).unwrap().status, "failed");
+    assert_eq!(db.job(video).unwrap().dependencies, [image.clone()]);
 }
 
 #[test]

@@ -100,7 +100,7 @@ fn is_dir_writable(dir: &Path) -> std::io::Result<()> {
 /// 1. `MONA_CANVAS_DATA_DIR` override (if set and writable)
 /// 2. `<exe_dir>/data` when writable (workspace data/ for debug builds)
 /// 3. Fallback to `%LOCALAPPDATA%/mona-canvas/data` (e.g. when installed under `C:\Program Files\`)
-pub fn resolve_data_paths() -> AppResult<DataPaths> {
+pub fn resolve_data_paths() -> AppResult<(DataPaths, fs::File)> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -119,18 +119,22 @@ pub fn resolve_data_paths() -> AppResult<DataPaths> {
         None => exe_dir.join(DATA_DIR_NAME),
     };
 
-    initialize_data_paths(preferred_root)
+    open_data_paths(preferred_root)
 }
 
-fn resolve_dev_paths(dev: PathBuf, legacy: PathBuf) -> AppResult<DataPaths> {
+fn resolve_dev_paths(dev: PathBuf, legacy: PathBuf) -> AppResult<(DataPaths, fs::File)> {
     if !legacy.join("app.db").is_file() || dev.try_exists()? {
-        return initialize_data_paths(dev);
+        return open_data_paths(dev);
     }
 
     let source = strip_verbatim_prefix(fs::canonicalize(&legacy)?);
-    if source.join("workspace.json").try_exists()? {
-        // A previous workspace switch may point to a newer database elsewhere.
-        return initialize_data_paths(source);
+    let (mut paths, guard) = open_data_paths(source.clone())?;
+    if dev.try_exists()? {
+        return open_data_paths(dev);
+    }
+    // A previous workspace switch may point to a newer database elsewhere.
+    if paths.data_root != source || source.join("workspace.json").try_exists()? {
+        return Ok((paths, guard));
     }
     if let Err(err) = crate::workspace::copy_workspace(&source, &dev) {
         let message = format!(
@@ -138,15 +142,18 @@ fn resolve_dev_paths(dev: PathBuf, legacy: PathBuf) -> AppResult<DataPaths> {
             source.display()
         );
         eprintln!("{message}");
-        is_dir_writable(&source)?;
-        let mut paths = initialize_data_paths(source)?;
         paths.migration_error = Some(message);
-        return Ok(paths);
+        return Ok((paths, guard));
     }
-    initialize_data_paths(dev)
+    open_data_paths(dev)
 }
 
+#[cfg(test)]
 pub(crate) fn initialize_data_paths(preferred_root: PathBuf) -> AppResult<DataPaths> {
+    Ok(open_data_paths(preferred_root)?.0)
+}
+
+pub(crate) fn open_data_paths(preferred_root: PathBuf) -> AppResult<(DataPaths, fs::File)> {
     let (data_root, is_fallback, fallback_reason) = match is_dir_writable(&preferred_root) {
         Ok(()) => (preferred_root.clone(), false, None),
         Err(err) => {
@@ -167,7 +174,7 @@ pub(crate) fn initialize_data_paths(preferred_root: PathBuf) -> AppResult<DataPa
     let data_root = strip_verbatim_prefix(data_root);
 
     let bootstrap_root = data_root;
-    let (data_root, migration_error) = crate::workspace::resolve(&bootstrap_root)?;
+    let (data_root, migration_error, lock) = crate::workspace::resolve(&bootstrap_root)?;
     is_dir_writable(&data_root)?;
     let paths = DataPaths {
         bootstrap_root,
@@ -194,7 +201,7 @@ pub(crate) fn initialize_data_paths(preferred_root: PathBuf) -> AppResult<DataPa
         fs::create_dir_all(dir)?;
     }
 
-    Ok(paths)
+    Ok((paths, lock))
 }
 
 #[cfg(windows)]
@@ -269,13 +276,16 @@ mod tests {
 
         // Simulate an unavailable migration destination without altering system permissions.
         let dev = root.join("unavailable").join("data");
-        let fallback = resolve_dev_paths(dev.clone(), legacy.clone()).unwrap();
+        let (fallback, guard) = resolve_dev_paths(dev.clone(), legacy.clone()).unwrap();
         assert!(fallback.migration_error.is_some());
         assert_eq!(fallback.db_path, paths.db_path);
         assert!(!dev.exists());
 
         fs::create_dir(dev.parent().unwrap()).unwrap();
-        let migrated = resolve_dev_paths(dev.clone(), legacy).unwrap();
+        assert!(resolve_dev_paths(dev.clone(), legacy.clone()).is_err());
+        assert!(!dev.exists());
+        drop(guard);
+        let migrated = resolve_dev_paths(dev.clone(), legacy).unwrap().0;
         assert!(migrated.migration_error.is_none());
         assert_eq!(migrated.db_path, dev.join("app.db"));
         let db = crate::db::Database::open(&migrated.db_path).unwrap();

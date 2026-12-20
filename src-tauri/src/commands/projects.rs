@@ -107,6 +107,15 @@ pub async fn save_project_canvas(
     {
         return Err(AppError::InvalidConfig("画布格式或版本无效".into()));
     }
+    if doc["nodes"].as_array().unwrap().iter().any(|node| {
+        ["x", "y"]
+            .iter()
+            .any(|axis| !node["position"][*axis].as_f64().is_some_and(f64::is_finite))
+    }) {
+        return Err(AppError::InvalidConfig(
+            "节点坐标无效，请重新定位节点".into(),
+        ));
+    }
     state.db.save_project_canvas(
         &id,
         &canvas_json,

@@ -658,8 +658,14 @@ pub fn plan_sites(
             "组内多图节点有下游任务，请先单独生成并选图，或将数量改为 1 张".into(),
         ));
     }
+    dependency_order(plans, HashSet::new())
+}
+
+pub(super) fn dependency_order(
+    mut plans: Vec<Plan>,
+    mut ready: HashSet<String>,
+) -> AppResult<Vec<Plan>> {
     let mut ordered = Vec::new();
-    let mut ready = HashSet::new();
     while !plans.is_empty() {
         let i = plans
             .iter()

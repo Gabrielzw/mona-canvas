@@ -21,7 +21,8 @@ use uuid::Uuid;
 const MAX_FILE: usize = 48 << 20;
 const MAX_IMAGES: usize = 32 << 20;
 
-// Document-local indices are the only references allowed in portable graphs.
+// Edges and embedded media use document-local indices. Providers and cards
+// carry only identifiers and per-node overrides, never the local configuration.
 #[derive(Serialize, Deserialize)]
 pub struct Workflow {
     schema_version: i32,
@@ -42,7 +43,27 @@ struct PortableNode {
     y: f64,
     width: Option<f64>,
     height: Option<f64>,
-    data: BTreeMap<String, String>,
+    data: PortableData,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PortableData {
+    #[serde(
+        rename = "cardUses",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    cards: BTreeMap<String, CardUse>,
+    #[serde(flatten)]
+    fields: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CardUse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<i8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outfit: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,6 +82,8 @@ pub struct Summary {
     count: usize,
     images: usize,
     missing: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
 }
 
 fn invalid(s: &str) -> AppError {
@@ -112,8 +135,16 @@ impl Workflow {
             }
             let allowed: &[&str] = match node.kind.as_str() {
                 "text" | "note" => &["text"],
-                "llm" | "video" => &["model", "prompt", "temperature", "duration", "size"],
+                "llm" | "video" => &[
+                    "providerId",
+                    "model",
+                    "prompt",
+                    "temperature",
+                    "duration",
+                    "size",
+                ],
                 "image" => &[
+                    "providerId",
                     "model",
                     "prompt",
                     "temperature",
@@ -127,12 +158,39 @@ impl Workflow {
                 _ => return Err(invalid("模板含未知节点")),
             };
             node.data
+                .fields
                 .retain(|k, _| k == "title" || allowed.contains(&k.as_str()));
-            for s in node.data.values_mut() {
+            for s in node.data.fields.values_mut() {
                 if s.len() > 1 << 20 {
                     return Err(invalid("单个节点文本超过 1 MB"));
                 }
                 clean(s);
+            }
+            if !allowed.contains(&"providerId") {
+                node.data.cards.clear();
+                continue;
+            }
+            if node
+                .data
+                .fields
+                .get("providerId")
+                .is_some_and(|id| id != "primary" && Uuid::parse_str(id).is_err())
+            {
+                return Err(invalid("模板服务商编号无效"));
+            }
+            for (id, options) in &mut node.data.cards {
+                if Uuid::parse_str(id).is_err()
+                    || secrets.iter().any(|key| id.contains(key))
+                    || options.image.is_some_and(|i| !(-1..=2).contains(&i))
+                {
+                    return Err(invalid("模板设定卡编号或参考图无效"));
+                }
+                if let Some(outfit) = &mut options.outfit {
+                    if outfit.len() > 16384 {
+                        return Err(invalid("模板设定卡补充设定超过 16 KB"));
+                    }
+                    clean(outfit);
+                }
             }
         }
         let mut incoming = vec![std::collections::HashSet::new(); self.nodes.len()];
@@ -190,6 +248,48 @@ impl Workflow {
         Ok(())
     }
 
+    fn binding_warning(&self, db: &Database) -> AppResult<Option<String>> {
+        let sites = db.models()?;
+        let cards = db.cards()?;
+        let mut missing = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            let mut fields = Vec::new();
+            if node
+                .data
+                .fields
+                .get("providerId")
+                .is_some_and(|id| !sites.iter().any(|s| &s.id == id))
+            {
+                fields.push("服务商");
+            }
+            if node.data.cards.iter().any(|(id, options)| {
+                !cards.iter().any(|card| {
+                    &card.id == id
+                        && options
+                            .image
+                            .is_none_or(|i| i == -1 || card.images[i as usize].is_some())
+                })
+            }) {
+                fields.push("设定卡或参考图");
+            }
+            if !fields.is_empty() {
+                let title = node
+                    .data
+                    .fields
+                    .get("title")
+                    .map_or(node.kind.as_str(), String::as_str);
+                missing.push(format!(
+                    "第 {} 个节点「{}」的{}",
+                    index + 1,
+                    title.chars().take(40).collect::<String>(),
+                    fields.join("和")
+                ));
+            }
+        }
+        Ok((!missing.is_empty())
+            .then(|| format!("本地无法匹配{}，请在运行前重新选择。", missing.join("、"))))
+    }
+
     fn summary(&self, id: String) -> Summary {
         Summary {
             id,
@@ -198,6 +298,7 @@ impl Workflow {
             recommended: self.recommended.clone(),
             count: self.nodes.len(),
             images: self.images.len(),
+            warning: None,
             missing: self
                 .nodes
                 .iter()
@@ -300,7 +401,8 @@ fn archive(
     if let Some(path) = dest {
         write(path, &bytes)?;
     }
-    let summary = graph.summary(Uuid::new_v4().to_string());
+    let mut summary = graph.summary(Uuid::new_v4().to_string());
+    summary.warning = graph.binding_warning(db)?;
     let file = local(paths, &summary.id)?;
     write(&file, &bytes)?;
     let now = chrono::Utc::now().to_rfc3339();
@@ -441,11 +543,12 @@ pub async fn unpack_template(
     state: State<'_, AppState>,
     project_id: String,
     id: String,
-) -> AppResult<(Workflow, BTreeMap<usize, ImportedMedia>)> {
+) -> AppResult<(Workflow, BTreeMap<usize, ImportedMedia>, Option<String>)> {
     with_media(&state, move |paths, db| {
         let mut graph = read(&local(paths, &id)?, db)?;
+        let warning = graph.binding_warning(db)?;
         let restored = unpack(paths, db, &project_id, &mut graph)?;
-        Ok((graph, restored))
+        Ok((graph, restored, warning))
     })
     .await
 }
@@ -454,6 +557,36 @@ pub async fn unpack_template(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn template_keeps_only_portable_card_options_and_reports_missing_bindings() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let site = Uuid::new_v4().to_string();
+        let card = Uuid::new_v4().to_string();
+        let mut graph: Workflow = serde_json::from_value(json!({
+            "schema_version":1,"name":"测试","description":"","recommended":"","edges":[],
+            "nodes":[{"type":"image","x":0,"y":0,"data":{
+                "providerId":site, "model":"custom", "apiKey":"private",
+                "cardUses":{(card.clone()):{"image":-1,"outfit":"雨衣\nAPI_KEY=private","token":"private"}}
+            }}]
+        })).unwrap();
+        graph.sanitize(&db).unwrap();
+        let raw = serde_json::to_string(&graph).unwrap();
+        assert!(!raw.contains("private"));
+        let mut restored: Workflow = serde_json::from_str(&raw).unwrap();
+        let warning = restored.binding_warning(&db).unwrap().unwrap();
+        assert!(warning.contains("服务商") && warning.contains("设定卡"));
+        let data = &mut restored.nodes[0].data;
+        assert_eq!(data.fields["providerId"], site);
+        assert_eq!(data.cards[&card].image, Some(-1));
+        assert!(data.cards[&card]
+            .outfit
+            .as_ref()
+            .unwrap()
+            .starts_with("雨衣"));
+        data.cards.get_mut(&card).unwrap().image = Some(3);
+        assert!(restored.sanitize(&db).is_err());
+    }
 
     #[test]
     fn portable_template_cleans_credentials_and_restores_only_embedded_images() {
