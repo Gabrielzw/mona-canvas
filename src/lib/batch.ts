@@ -2,13 +2,17 @@ import { bounds, groupMembers, wrapGroup } from "./canvas-geometry";
 import { createNode } from "./node-factory";
 import { link } from "./story-plan";
 import type { MonaNode, MonaEdge } from "@/types/canvas";
+import type { Review } from "./ai";
 
-export function batchRows(nodes: MonaNode[], scope?: string[]) {
+export type BatchStage = "all" | "image" | "video" | "llm" | "frame";
+
+export function batchRows(nodes: MonaNode[], scope?: string[], stage: BatchStage = "all") {
   const selected = new Set(scope ?? nodes.filter((n) => n.selected).map((n) => n.id));
   const parents = groupMembers(nodes, new Set(nodes.filter((n) => n.type === "group").map((n) => n.id)));
   const groups = new Map<string, { id: string; title: string; nodes: MonaNode[] }>();
   for (const node of nodes) {
     if (!["image", "video", "llm", "frame"].includes(node.type!)) continue;
+    if (stage !== "all" && node.type !== stage) continue;
     const parent = parents.get(node.id) ?? node;
     if (selected.size && !selected.has(node.id) && !selected.has(parent.id)) continue;
     if (!groups.has(parent.id)) groups.set(parent.id, { id: parent.id, title: parent.data.title, nodes: [] });
@@ -22,12 +26,29 @@ export function batchTasks(
   selected: string[],
   completed: Set<string>,
   skip: boolean,
+  locked = new Set<string>(),
 ) {
+  const ids = new Set(selected);
   const tasks = rows
-    .flatMap((row) => (selected.includes(row.id) ? row.nodes : []))
-    .filter((n) => !skip || !completed.has(n.id));
+    .flatMap((row) => (ids.has(row.id) ? row.nodes : []))
+    .filter((n) => !locked.has(n.id) && (!skip || !completed.has(n.id)));
   const count = tasks.reduce((sum, n) => sum + (n.type === "image" ? (n.data.count ?? 1) : 1), 0);
   return { tasks, count };
+}
+
+export function estimate(tasks: MonaNode[], quotes: Review["quotes"]) {
+  const amounts = new Map<string, number>();
+  let requests = 0,
+    unknown = 0;
+  for (const node of tasks) {
+    if (node.type === "frame") continue;
+    const count = node.type === "image" ? (node.data.count ?? 1) : 1;
+    requests += count;
+    const quote = quotes[node.id];
+    if (quote?.price == null || !Number.isFinite(quote.price) || !quote.currency) unknown += count;
+    else amounts.set(quote.currency, (amounts.get(quote.currency) ?? 0) + count * quote.price);
+  }
+  return { requests, unknown, amounts };
 }
 
 export function materialGraph(existing: MonaNode[], sources: MonaNode[], kind: "image" | "video", prompt: string) {

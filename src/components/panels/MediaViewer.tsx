@@ -1,18 +1,18 @@
 import { ChevronLeft, ChevronRight, Download, Heart, Maximize, Minus, Plus, StepBack, StepForward, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import type { Output } from "@/lib/ai";
 import { toAssetUrl } from "@/lib/ipc";
 import { library } from "@/lib/library";
 import { frameIndex, imageAsset, placeImages, previewOf, restoreParams } from "@/lib/versions";
 import { useCanvasStore } from "@/stores/canvas";
 import { closeViewer, openViewer, useViewer, type Preview } from "@/stores/preview";
-import { chooseOutput, toggleFavorite, useTasks } from "@/stores/tasks";
+import { chooseOutput, toggleFavorite, useTasks, useHistory } from "@/stores/tasks";
 
 const tool = "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full bg-media-foreground/10 px-3 py-2 text-xs hover:bg-media-foreground/20 disabled:cursor-default disabled:opacity-40";
 
 function Pane({ item, output, projectId, version }: { item: Preview; output?: Output; projectId: string; version: number }) {
+  const locked=useTasks(s=>output && s.activeOutputByNodeId.get(output.nodeId)?.params.locked);
   const favorite = useTasks(s => s.favorites.includes(item.assetId));
   const [message,setMessage] = useState("");
   const original = useCanvasStore(s => s.nodes.find(n => n.id === item.nodeId));
@@ -25,7 +25,7 @@ function Pane({ item, output, projectId, version }: { item: Preview; output?: Ou
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center justify-center gap-2 pb-2 text-xs">
       {output && <span className="font-mono tabular-nums">v{version}</span>}
-      {output && <button className={tool} disabled={output.active} onClick={() => void chooseOutput(output.id)}>{output.active ? "当前版本" : "选用这版"}</button>}
+      {output && <button className={tool} disabled={output.active || locked} onClick={() => void chooseOutput(output.id)}>{output.active ? "当前版本" : locked ? "当前版本已锁定" : "选用这版"}</button>}
       <button className={tool} onClick={() => void toggleFavorite(item.assetId)}><Heart size={13} fill={favorite ? "currentColor" : "none"}/>{favorite ? "已收藏" : "收藏"}</button>
       <button className={tool} onClick={() => void library.saveAs(projectId,item.assetId).then(ok => setMessage(ok ? "已另存" : "")).catch(e => setMessage(String(e)))}><Download size={13}/>另存为</button>
       {item.kind === "image" && <button className={tool} onClick={() => {
@@ -50,7 +50,7 @@ export function MediaViewer({ projectId }: { projectId: string }) {
   const { item,compare,pair } = useViewer();
   const [slide,setSlide] = useState(false);
   useEffect(()=>setSlide(false),[item]);
-  const history = useTasks(useShallow(s => s.outputs.filter(o => item?.outputId && o.nodeId === item.nodeId)));
+  const history = useHistory(item?.outputId ? item.nodeId : undefined);
   useEffect(() => closeViewer, [projectId]);
   if (!item) return null;
   const index = history.findIndex(o => o.id === item.outputId);
@@ -80,7 +80,7 @@ export function MediaViewer({ projectId }: { projectId: string }) {
         {slide && comparing ? <Slider pictures={pictures}/> : <div className="flex min-h-0 flex-1 gap-3">
           {!compare && history.length > 1 && <button className={`${tool} self-center`} title="上一版" onClick={() => navigate(1)}><ChevronLeft size={20}/></button>}
           {pictures.map((picture,i) => <Pane key={picture.assetId} item={picture}
-            output={versions[i]} projectId={projectId} version={versions[i] ? history.length-history.indexOf(versions[i]) : 0} />)}
+            output={versions[i]} projectId={projectId} version={versions[i] ? versions[i].ordinal ?? history.length-history.indexOf(versions[i]) : 0} />)}
           {!compare && history.length > 1 && <button className={`${tool} self-center`} title="下一版" onClick={() => navigate(-1)}><ChevronRight size={20}/></button>}
         </div>}
       </Dialog.Content>

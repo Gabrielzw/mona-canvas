@@ -16,16 +16,21 @@ export function bounds(node: MonaNode) {
 export function groupMembers(nodes: MonaNode[], moving: Set<string>) {
   const groups = nodes.filter((node) => node.type === "group" && moving.has(node.id));
   const members = new Map<string, MonaNode>();
+  const byId = new Map(nodes.map(n=>[n.id,n]));
   for (const group of groups) {
+    if (group.type==="group" && group.data.members) {
+      for (const id of group.data.members) {
+        const child = byId.get(id);
+        if (child && child.type!=="group" && !moving.has(id) && !members.has(id)) members.set(id,group);
+      }
+      continue;
+    }
     const box = bounds(group);
-    const pinned = group.type === "group" && group.data.members ? new Set(group.data.members) : null;
     for (const node of nodes) {
       if (moving.has(node.id) || members.has(node.id) || node.type === "group") continue;
       const { x, y, width, height } = bounds(node);
       if (
-        pinned
-          ? pinned.has(node.id)
-          : x >= box.x && y >= box.y && x + width <= box.x + box.width && y + height <= box.y + box.height
+        x >= box.x && y >= box.y && x + width <= box.x + box.width && y + height <= box.y + box.height
       ) {
         members.set(node.id, group);
       }

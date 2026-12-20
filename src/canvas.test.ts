@@ -529,6 +529,21 @@ it("keeps independent property commits on the same node separate from an open dr
   expect(state().nodes).toEqual([text]);
 });
 
+it("shares unchanged objects across 60 edits on a 500-node canvas, preserving every undo step", () => {
+  const nodes = Array.from({length:500}, (_,i)=>createNode("text",{x:i*300,y:0}));
+  load("large",nodes);
+  for(let i=0;i<60;i++) state().updateNodeData(nodes[0].id,{text:`draft ${i}`},{recordHistory:true});
+  expect(new Set(state().past.flatMap(s=>s.nodes)).size).toBe(559);
+  for(let i=59;i>0;i--){
+    state().undo();
+    expect(state().nodes[0].data.text).toBe(`draft ${i-1}`);
+  }
+  state().undo();
+  expect(state().nodes).toEqual(nodes);
+  state().redo();
+  expect(state().nodes[0].data.text).toBe("draft 0");
+});
+
 it("persists keyboard movement without pushing stale blur history after undo", () => {
   state().onNodesChange(new NodeChangeset<MonaNode>([{type:"position",id:text.id,position:{x:1,y:0},dragging:false}]));
   expect(state().saveStatus).toBe("dirty");

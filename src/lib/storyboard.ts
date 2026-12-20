@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Output } from "@/lib/ai";
 import type { Asset } from "@/lib/library";
-import type { MonaNode, Shot, Storyboard } from "@/types/canvas";
+import type { MonaNode, Shot, Storyboard, StoryRow } from "@/types/canvas";
 
 export interface Movie {
   name: string;
@@ -25,9 +25,26 @@ export function newShot(assetId: string): Shot {
 }
 
 // Project copies can assign different IDs to the output and its library record.
-export function canvasShots(nodes: MonaNode[], outputs: Output[], videos: Asset[]) {
+export function canvasShots(
+  nodes: MonaNode[],
+  outputs: Output[],
+  videos: Asset[],
+  rows: StoryRow[] = [],
+  all = false,
+) {
   const byPath = new Map(videos.map((v) => [v.filePath, v.id]));
   const current = new Map(outputs.filter((o) => o.active).map((o) => [o.nodeId, o.filePath]));
+  const order = new Map(rows.map((r, i) => [r.id, i]));
+  const rank = new Map<string, number>();
+  const members = new Set<string>();
+  for (const n of nodes)
+    if (n.type === "group") {
+      const index = order.get(n.data.storyRowId ?? "");
+      for (const id of n.data.members ?? []) {
+        if (n.selected) members.add(id);
+        if (index !== undefined) rank.set(id, index);
+      }
+    }
   const sources = nodes.flatMap((n) => {
     const assetId =
       n.type === "videoInput"
@@ -37,10 +54,40 @@ export function canvasShots(nodes: MonaNode[], outputs: Output[], videos: Asset[
           : undefined;
     return assetId ? [{ node: n, assetId }] : [];
   });
-  const selected = sources.filter((s) => s.node.selected);
-  return (selected.length ? selected : sources)
-    .sort((a, b) => a.node.position.x - b.node.position.x || a.node.position.y - b.node.position.y)
-    .map((s) => ({ ...newShot(s.assetId), nodeId: s.node.id }));
+  const selected = sources.filter((s) => s.node.selected || members.has(s.node.id));
+  const ordered = (!all && selected.length ? selected : sources).sort(
+    (a, b) => a.node.position.x - b.node.position.x || a.node.position.y - b.node.position.y,
+  );
+  // Preserve the position of unrelated video inputs when a plan was created in several passes.
+  const planned = ordered
+    .filter((s) => rank.has(s.node.id))
+    .sort((a, b) => rank.get(a.node.id)! - rank.get(b.node.id)!);
+  let index = 0;
+  return ordered.map((item) => {
+    const s = rank.has(item.node.id) ? planned[index++] : item;
+    return { ...newShot(s.assetId), nodeId: s.node.id };
+  });
+}
+
+export function compareShots(shots: Shot[], current: Shot[], assets: Map<string, Asset>) {
+  const byNode = new Map(current.filter((s) => s.nodeId).map((s) => [s.nodeId!, s.assetId]));
+  const used = new Set<string>();
+  const unbound = new Set<string>();
+  const outdated = new Set<string>();
+  const updated = shots.map((s) => {
+    const node = s.nodeId ?? assets.get(s.assetId)?.meta.nodeId;
+    if (!node) {
+      unbound.add(s.assetId);
+      return s;
+    }
+    used.add(node);
+    const assetId = byNode.get(node);
+    if (!assetId || assetId === s.assetId) return s;
+    outdated.add(s.id);
+    return { ...s, nodeId: node, assetId };
+  });
+  const additions = current.filter((s) => s.nodeId && !used.has(s.nodeId) && !unbound.has(s.assetId));
+  return { updated, additions, outdated };
 }
 
 export function shotAt(frames: number[], seconds: number) {

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
-const DB_VERSION: i32 = 6;
+const DB_VERSION: i32 = 7;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -211,6 +211,14 @@ impl Database {
                     INSERT OR IGNORE INTO usage_log(id,project_id,project_name,site,model,currency,created_at)
                     SELECT t.id,p.id,p.name,t.provider,t.model,'',t.finished_at FROM tasks t
                     JOIN projects p ON t.project_id=p.id WHERE t.status='succeeded' AND t.task_type!='frame';
+                ")?;
+            }
+            if version < 7 {
+                tx.execute_batch("
+                    CREATE INDEX IF NOT EXISTS idx_task_project_node ON tasks(project_id,node_id);
+                    CREATE INDEX IF NOT EXISTS idx_task_retry ON tasks(project_id,json_extract(input_json,'$.retry_of'));
+                    CREATE INDEX IF NOT EXISTS idx_task_batch ON tasks(project_id,json_extract(input_json,'$.batch.id'));
+                    CREATE INDEX IF NOT EXISTS idx_task_project ON tasks(project_id);
                 ")?;
             }
             tx.pragma_update(None, "user_version", DB_VERSION)?;

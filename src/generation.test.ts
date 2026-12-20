@@ -2,7 +2,29 @@ import { expect, test } from "vitest";
 import { currentBatch, elapsedTime, taskHint, type Output, type Task } from "@/lib/ai";
 import { frameIndex, versionImpact } from "@/lib/versions";
 import { createNode } from "@/lib/node-factory";
+import { groupByNode, indexOutputs, mergeEvents, replaceHistory } from "@/lib/task-index";
 import type { Storyboard } from "@/types/canvas";
+
+test("增量事件不会倒退终态，未改节点保留引用，乱序完成与重复通知不覆盖手选版本",()=>{
+  const other={id:"other",nodeId:"b",seq:1,status:"succeeded",finishedAt:"done"} as Task;
+  const selected={nodeId:"a",id:"pin",ordinal:1,active:true} as Output;
+  const state={tasks:[other],tasksByNodeId:groupByNode([other]),...indexOutputs([selected,{...selected,nodeId:"b",id:"b"}])};
+  const complete=(seq:number,active:boolean)=>({
+    id:String(seq),nodeId:"a",seq,finishedAt:"done",status:"succeeded",batch:{id:"set",slot:seq-2,count:2},
+    output:{...selected,id:String(seq),ordinal:seq,active},
+  }) as Task;
+  const late={...complete(2,false),status:"polling" as const,finishedAt:null,output:undefined};
+  const next=mergeEvents(state,[complete(3,false),complete(2,false),late]);
+  expect(next.tasksByNodeId.get("a")?.map(t=>t.status)).toEqual(["succeeded","succeeded"]);
+  expect(next.activeOutputByNodeId.get("a")).toBe(selected);
+  expect(next.tasksByNodeId.get("b")).toBe(state.tasksByNodeId.get("b"));
+  expect(next.outputsByNodeId.get("b")).toBe(state.outputsByNodeId.get("b"));
+  const repeated=mergeEvents(next,[late,complete(3,false)]);
+  expect(repeated.outputsByNodeId.get("a")?.map(o=>o.id)).toEqual(["3","2","pin"]);
+  const replaced=mergeEvents(repeated,[complete(4,true)]);
+  expect(replaced.outputsByNodeId.get("a")?.filter(o=>o.active).map(o=>o.id)).toEqual(["4"]);
+  expect(replaceHistory(replaced,"a",[]).activeOutputByNodeId.has("a")).toBe(false);
+});
 
 test("乱序完成与第三张重试后，按原格位展示每张最新结果", () => {
   const task = (id: string, slot: number, status: Task["status"], batch = "group") =>

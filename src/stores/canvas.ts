@@ -8,7 +8,8 @@ import {
 import { create } from "zustand";
 import {
   CURRENT_CANVAS_SCHEMA_VERSION,
-  cloneGraphSnapshot,
+  stripNodeEphemeral,
+  stripEdgeEphemeral,
   deriveProjectCover,
   parseCanvasJson,
   parseViewportJson,
@@ -30,6 +31,24 @@ interface GraphSnapshot {
 }
 
 const MAX_HISTORY = 60;
+// The store and React Flow replace changed objects. Reuse detached, transient-
+// free history entries for every unchanged object, including across undo/redo.
+function cachedCopy<T extends object>(strip: (item: T) => T) {
+  const cache = new WeakMap<T, T>();
+  return (item: T) => {
+    const previous = cache.get(item);
+    if (previous) return previous;
+    const entry = strip(item);
+    cache.set(item, entry);
+    cache.set(entry, entry);
+    return entry;
+  };
+}
+const copyNode = cachedCopy(stripNodeEphemeral);
+const copyEdge = cachedCopy(stripEdgeEphemeral);
+function cloneGraphSnapshot(nodes: MonaNode[], edges: MonaEdge[]): GraphSnapshot {
+  return {nodes:nodes.map(copyNode), edges:edges.map(copyEdge)};
+}
 const AUTOSAVE_DELAY_MS = 800;
 
 let saveTimer: number | null = null;
@@ -59,8 +78,10 @@ function pushPast(past: GraphSnapshot[], snap: GraphSnapshot): GraphSnapshot[] {
   // Snapshots are detached from live nodes, so restore only uncommitted fields.
   for (const [id, { before, keys }] of pendingEdits) {
     if (!keys.size) continue;
-    const node = snap.nodes.find(n => n.id === id && n.type === before.type);
-    if (!node) continue;
+    const index = snap.nodes.findIndex(n => n.id === id && n.type === before.type);
+    if (index === -1) continue;
+    const node = stripNodeEphemeral(snap.nodes[index]);
+    snap.nodes[index] = node;
     for (const key of keys) {
       if (Object.hasOwn(before.data, key)) node.data[key] = before.data[key];
       else delete node.data[key];
@@ -689,6 +710,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     for (const node of pastedNodes) {
       if (node.type !== "group") continue;
+      delete node.data.storyRowId;
       if (node.data.members) node.data.members = node.data.members.flatMap(id => idMap.get(id) ?? []);
       const match = /^(.*?)(\d+)$/.exec(node.data.title);
       if (match && match[2].length < 15) {

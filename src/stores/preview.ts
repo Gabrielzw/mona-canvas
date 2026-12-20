@@ -60,7 +60,7 @@ export function useCompletionAlerts() {
       if (!task.finishedAt) return;
       const { sound, desktop, merge } = usePreferences.getState();
       const combined = task.batch && merge;
-      const group = combined ? currentBatch(await ai.tasks(task.projectId), task) : [task];
+      const group = combined ? currentBatch(await ai.tasks(task.projectId, task.batch!.id), task) : [task];
       if (combined && (group.length !== task.batch!.count || group.some(t => !t.finishedAt))) return;
       const key = group.map(t => t.id).join(",");
       if (announced.has(key)) return;

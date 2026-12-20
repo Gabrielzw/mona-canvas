@@ -6,10 +6,13 @@ import { toAssetUrl } from "@/lib/ipc";
 import type { Asset } from "@/lib/library";
 import { moveShot, shotFrames } from "@/lib/storyboard";
 import { cn } from "@/lib/utils";
+import { stateLabels, type Review } from "@/lib/ai";
 import type { Shot } from "@/types/canvas";
 
 interface Props {
   shots: Shot[];
+  outdated:Set<string>;
+  states?:Review["states"];
   assets: Map<string, Asset>;
   failures: Record<string, string>;
   change: (shots: Shot[]) => void;
@@ -20,14 +23,14 @@ interface Props {
   sequence: boolean;
 }
 
-export function ShotList({ shots, assets, failures, change, busy, current,select,sequence,stopSequence }: Props) {
+export function ShotList({ shots, assets, failures, change, busy, current,select,sequence,stopSequence,outdated,states }: Props) {
   const [drag, setDrag] = useState<{ from: number; to: number }>();
   const [playing, setPlaying] = useState("");
   const [previewError, setPreviewError] = useState("");
   const player = useRef<HTMLVideoElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   useEffect(()=>{
-    if(sequence) listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+    listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
   },[current,sequence]);
   useEffect(() => {
     const video = player.current;
@@ -54,9 +57,10 @@ export function ShotList({ shots, assets, failures, change, busy, current,select
       const duration = asset?.meta.durationSec;
       const frames = shotFrames(shot, duration);
       const preview = playing === id && !busy && !sequence;
-      const issue = !asset ? "视频已缺失，请移除此镜头并重新添加"
+      const state=states?.[shot.nodeId ?? asset?.meta.nodeId ?? ""];
+      const issue = !asset ? "缺少视频记录，请重新选择素材"
         : failures[assetId] || (!duration ? "正在读取时长…" : !frames ? "请在视频时长内裁剪，至少保留一帧" : "");
-      return <li key={id} data-shot={i} onClick={()=>select(id)} aria-current={id===current} className={cn("cursor-pointer rounded-lg border bg-card p-2",id===current && "border-primary",
+      return <li key={id} style={{contentVisibility:drag || preview?"visible":"auto",containIntrinsicSize:"auto 66px"}} data-shot={i} onClick={()=>select(id)} aria-current={id===current} className={cn("cursor-pointer rounded-lg border bg-card p-2",id===current && "border-primary",
         drag?.from === i && "opacity-50", drag?.to === i && "border-primary")}>
         <div className="flex items-center gap-2">
           {/* Pointer capture also works when WebView2 owns native file drops. */}
@@ -94,6 +98,8 @@ export function ShotList({ shots, assets, failures, change, busy, current,select
           </button>
           <div className="min-w-0 flex-1 space-y-1">
             <div className="truncate font-medium" title={asset?.name}>{asset?.name ?? "缺失镜头"}</div>
+            {outdated.has(id)?<span className="text-warning">使用旧版本</span>:state && state!=="fresh" &&
+              <span className={state==="locked"?"text-muted-foreground":"text-warning"}>{state==="missing"?"原件缺失，请到存储管理重新关联":`节点${stateLabels[state]}`}</span>}
             <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
               {duration ? `${(frames/24).toFixed(2)}s / ${duration.toFixed(2)}s` : "—"}
             </div>

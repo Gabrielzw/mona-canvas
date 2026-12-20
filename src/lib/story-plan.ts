@@ -70,17 +70,33 @@ export function link(nodes: MonaNode[], edges: MonaEdge[], from: MonaNode, to: M
   });
 }
 
-export function storyGraph(existing: MonaNode[], plan: StoryPlan) {
+export function storyGroups(nodes: MonaNode[]) {
+  const groups = new Map<string, MonaNode>();
+  for (const n of nodes)
+    if (n.type === "group" && n.data.storyRowId && n.data.members?.length) groups.set(n.data.storyRowId, n);
+  return groups;
+}
+
+export function storyGraph(existing: MonaNode[], plan: StoryPlan, selected?: Set<string>) {
   const nodes: MonaNode[] = [],
     edges: MonaEdge[] = [];
   const x = Math.max(0, ...existing.map(bounds).map((b) => b.x + b.width)) + 160;
   const ratio = aspectRatio(plan.ratio) ?? 1;
   const width = mediaWidth(ratio);
   const h = Math.ceil((width - 2) / ratio) + 2;
-  let number = Math.max(0, ...existing.map((n) => Number(/^镜头 (\d+)$/.exec(n.data.title)?.[1] ?? 0)));
+  const groups = storyGroups(existing);
+  const titleNumber = (n: MonaNode) => Number(/^镜头 (\d+)$/.exec(n.data.title)?.[1] ?? 0);
+  const titles = new Set(existing.map((n) => n.data.title));
+  const linked = plan.rows.findIndex((r) => groups.has(r.id));
+  let number = Math.max(0, ...existing.map(titleNumber));
+  const offset = linked < 0 ? number : Math.max(0, titleNumber(groups.get(plan.rows[linked].id)!) - linked - 1);
+  const name = (n: number) => `镜头 ${String(n).padStart(2, "0")}`;
   for (const [i, row] of plan.rows.entries()) {
-    const title = `镜头 ${String(++number).padStart(2, "0")}`;
-    const y = 110 + i * (Math.max(h, 202) + 210);
+    if (groups.has(row.id) || (selected && !selected.has(row.id))) continue;
+    let title = name(offset + i + 1);
+    while (titles.has(title)) title = name(++number);
+    titles.add(title);
+    const y = 110 + (nodes.length / 4) * (Math.max(h, 202) + 210);
     const group = createNode("group", { x, y });
     const text = createNode("text", { x, y });
     const image = createNode("image", { x: x + 420, y });
@@ -91,6 +107,8 @@ export function storyGraph(existing: MonaNode[], plan: StoryPlan) {
       .map((name) => `@${name} `)
       .join("");
     group.data.title = title;
+    group.data.storyRowId = row.id;
+    groups.set(row.id, group);
     text.data = { title: `${title} · 提示词`, text: `${prefix}${row.scale}，${row.scene.trim()}` };
     for (const n of [image, video]) {
       n.style = { width };

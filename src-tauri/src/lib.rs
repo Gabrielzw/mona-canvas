@@ -8,6 +8,7 @@ pub mod security;
 mod workspace;
 
 use crate::commands::ai::*;
+use crate::commands::backup::{backup_project, restore_project_backup};
 use crate::commands::library::*;
 use crate::commands::projects::{
     create_project, delete_project, duplicate_project, get_project, import_project_media,
@@ -118,9 +119,12 @@ pub fn run() {
             test_provider,
             run_node,
             run_group,
+            review_workflow,
+            lock_output,
             assist_prompt,
             edit_images,
             list_tasks,
+            task_page,
             cancel_task,
             retry_task,
             list_outputs,
@@ -139,6 +143,9 @@ pub fn run() {
             install_update,
             temporary_cache,
             storage_report,
+            backup_project,
+            restore_project_backup,
+            relink_asset,
             review_original,
             rebuild_thumbnail,
             video_duration,

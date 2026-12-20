@@ -45,7 +45,7 @@ function ReferencePicker({ id, port, multi }: { id: string; port: PortDef; multi
 
 export function References({ id, slots, incoming, multi }: { id: string; slots: PortDef[]; incoming: MonaEdge[]; multi: boolean }) {
   const nodes = useCanvasStore(s => s.nodes);
-  const outputs = useTasks(s => s.outputs);
+  const outputs = useTasks(s => s.activeOutputByNodeId);
   if (!slots.length && !incoming.length) return null;
   const target = nodes.find(n => n.id === id);
   const counts = { image: 0, audio: 0, video: 0 };
@@ -58,7 +58,7 @@ export function References({ id, slots, incoming, multi }: { id: string; slots: 
       const kind = port?.type;
       const label = multi && isReference(port?.id) && (kind === "image" || kind === "audio" || kind === "video")
         ? `@${{ image: "Image", audio: "Audio", video: "Video" }[kind]}${++counts[kind]}` : port?.label;
-      const thumb = source?.type === "imageInput" || source?.type === "videoInput" ? source.data.thumbPath : outputs.find(o => o.nodeId === edge.source && o.active)?.thumbPath;
+      const thumb = source?.type === "imageInput" || source?.type === "videoInput" ? source.data.thumbPath : outputs.get(edge.source)?.thumbPath;
       return <button key={edge.id} className="reference-slot" title={`断开${label} · ${source?.data.title}`}
         onClick={() => useCanvasStore.getState().disconnect(edge.id)}>
         {kind === "audio" && <Music2 size={16} />}

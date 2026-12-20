@@ -43,6 +43,8 @@ export const statusLabels = {
 };
 
 export interface Task {
+  seq?: number;
+  output?: Output;
   id: string;
   projectId: string;
   nodeId: string;
@@ -58,13 +60,24 @@ export interface Task {
   createdAt: string;
   finishedAt: string | null;
   resumable: boolean;
+  archived?: boolean;
+  superseded?: boolean;
+}
+
+export type TaskFilter = "all" | "active" | "failed" | "succeeded" | "cancelled";
+export interface TaskPage {
+  projects: { id:string; name:string; paused:boolean; active:number; failed:number }[];
+  rows: Task[];
+  total: number;
 }
 
 export interface Output {
+  ordinal?: number;
+  total?: number;
   id: string;
   assetId: string | null;
   prompt: string;
-  params: { providerId?:string; providerName?:string; template?: string; size?: string; count?: number; videoMode?: string; duration?: number; temperature?: number; frame?: "First" | "Last" | { At: number } };
+  params: { locked?: boolean; providerId?:string; providerName?:string; template?: string; size?: string; count?: number; videoMode?: string; duration?: number; temperature?: number; frame?: "First" | "Last" | { At: number } };
   nodeId: string;
   filePath: string;
   thumbPath: string | null;
@@ -74,7 +87,21 @@ export interface Output {
   active: boolean;
 }
 
+export const stateLabels = {
+  fresh: "未变化", locked: "已锁定", changed: "已修改", waiting: "上游已变",
+  legacy: "待核对", empty: "待生成", missing: "缺失原件",
+};
+export interface Review {
+  revision: string;
+  states: Record<string, keyof typeof stateLabels>;
+  quotes: Record<string, { provider: string; model: string; currency: string; price: number | null }>;
+}
+
 export const ai = {
+  page: (projectId: string | null, filter: TaskFilter, page: number) =>
+    invoke<TaskPage>("task_page", { projectId, filter, page }),
+  review: (projectId: string) => invoke<Review>("review_workflow", { projectId }),
+  lock: (projectId: string, id: string, locked: boolean) => invoke<void>("lock_output", { projectId, id, locked }),
   providers: () => invoke<ProviderInfo[]>("list_providers"),
   compare: (projectId:string,nodeId:string,choices:[string,string][])=>invoke<number>("compare_models",{projectId,nodeId,choices}),
   paused: (projectId: string) => invoke<boolean>("queue_paused", { projectId }),
@@ -82,15 +109,15 @@ export const ai = {
   retrySelected: (projectId: string, ids: string[]) => invoke<number>("retry_selected", { projectId, ids }),
   assist: (projectId: string, prompt: string, assetId?: string) =>
     invoke<string>("assist_prompt",{ projectId,prompt,assetId:assetId ?? null }),
-  group: (projectId: string, members: string[], skipCompleted: boolean) =>
-    invoke<number>("run_group",{projectId,members,skipCompleted}),
+  group: (projectId: string, members: string[], skipCompleted: boolean, revision: string) =>
+    invoke<number>("run_group",{projectId,members,skipCompleted,revision}),
   settings: () => invoke<ProviderInfo>("get_provider"),
   save: (settings: ProviderSettings, key: string | null, chatKey: string | null) =>
     invoke<ProviderInfo>("save_provider", { settings, key, chatKey }),
   test: (settings: ProviderSettings, key: string | null, chat: boolean) =>
     invoke<{ models: string[]; balance: number | null }>("test_provider", { settings, key, chat }),
-  tasks: (projectId: string) => invoke<Task[]>("list_tasks", { projectId }),
-  outputs: (projectId: string) => invoke<Output[]>("list_outputs", { projectId }),
+  tasks: (projectId: string, batchId?: string) => invoke<Task[]>("list_tasks", { projectId, batchId }),
+  outputs: (projectId: string, nodeId?: string, limit?: number) => invoke<Output[]>("list_outputs", { projectId, nodeId, limit }),
   run: (projectId: string, nodeId: string, downstream: boolean) =>
     invoke<number>("run_node", { projectId, nodeId, downstream }),
   cancel: (id: string) => invoke<void>("cancel_task", { id }),

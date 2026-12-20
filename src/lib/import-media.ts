@@ -6,7 +6,7 @@ import { useCanvasStore } from "@/stores/canvas";
 import type { MediaKind, MonaNode, PortDef } from "@/types/canvas";
 
 type Target = { id: string; kind: MediaKind };
-const pending = new Set<Promise<void>>();
+const pending = new Set<Promise<unknown>>();
 const replacements = new Map<string, symbol>();
 
 // Closing or leaving the canvas must include batches started during the last write.
@@ -18,7 +18,7 @@ export async function flushCanvasWithImports(): Promise<boolean> {
   return true;
 }
 
-export function track(task: Promise<void>) {
+export function track<T>(task: Promise<T>) {
   pending.add(task);
   return task.finally(() => pending.delete(task));
 }

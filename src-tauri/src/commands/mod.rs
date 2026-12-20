@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod backup;
 pub mod library;
 pub mod projects;
 pub mod storage;

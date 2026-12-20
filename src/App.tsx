@@ -175,7 +175,8 @@ export function App() {
     <MotionConfig reducedMotion="user">
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
         <UpdateDialog />
-        <TopBar isDesktop={isDesktop} onSwitchView={(v) => void handleSwitchView(v)} />
+        <TopBar isDesktop={isDesktop} onSwitchView={(v) => void handleSwitchView(v)}
+          onOpenProject={(id)=>void handleOpenProject(id)} />
         <main className="relative min-h-0 flex-1 overflow-hidden">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div

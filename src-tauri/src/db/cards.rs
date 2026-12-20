@@ -24,8 +24,7 @@ impl Database {
         Ok(cards)
     }
 
-    pub fn save_card(&self, mut card: Card) -> AppResult<()> {
-        card.name = card.name.trim().to_owned();
+    pub(crate) fn validate_card(card: &Card) -> AppResult<()> {
         if card.name.is_empty()
             || card.name.chars().count() > 40
             || !card
@@ -52,6 +51,12 @@ impl Database {
                 "请添加参考图或填写设定，文字总长不超过 16 KB".into(),
             ));
         }
+        Ok(())
+    }
+
+    pub fn save_card(&self, mut card: Card) -> AppResult<()> {
+        card.name = card.name.trim().to_owned();
+        Self::validate_card(&card)?;
         let conn = self.conn.lock().unwrap();
         for id in card.images.iter().flatten() {
             if !conn.query_row("SELECT EXISTS(SELECT 1 FROM assets WHERE id=?1 AND project_id IS NULL AND type='image')",[id],|r|r.get::<_,bool>(0))? {

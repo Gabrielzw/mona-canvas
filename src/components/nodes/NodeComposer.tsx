@@ -8,7 +8,7 @@ import { bounds } from "@/lib/canvas-geometry";
 import { isFrame, isReference, NODE_PORTS, videoModes, type VideoMode } from "@/lib/ports";
 import { useCanvasStore } from "@/stores/canvas";
 import { usePreferences,useViewer } from "@/stores/preview";
-import { chooseOutput, runNode, taskAction, useTasks } from "@/stores/tasks";
+import { chooseOutput, runNode, taskAction, useTasks, useHistory, useNodeTasks, loadHistory } from "@/stores/tasks";
 import type { AiKind, MonaNode } from "@/types/canvas";
 import { Parameters, Picker, type Generator } from "./Parameters";
 import { References } from "./References";
@@ -34,8 +34,9 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const generator: Generator = { id, type, data };
   const state = useCanvasStore.getState;
   const { incoming, inputs, preview, mode, savedMode } = useVideoInputs(id, type === "video");
-  const history = useTasks(useShallow(s => s.outputs.filter(o => o.nodeId === id)));
-  const tasks = useTasks(useShallow(s => s.tasks.filter(t => t.nodeId === id)));
+  const history = useHistory(id);
+  const locked = useTasks(s=>s.activeOutputByNodeId.get(id)?.params.locked);
+  const tasks = useNodeTasks(id);
   const latest = tasks[0];
   const batch = latest ? currentBatch(tasks,latest) : [];
   const running = batch.filter(t => !t.finishedAt);
@@ -125,6 +126,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   };
   const run = (downstream: boolean) => {
     if (connecting) return;
+    if (locked && !downstream) return state().showToast("请先解锁当前版本");
     if (missing) return state().showToast(missing);
     if (!running.length) void runNode(id, downstream);
   };
@@ -139,11 +141,12 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       }}>
       <div className="composer-tools">
         {type === "image" && <span className="mr-2 rounded-full bg-accent px-3 py-1 text-foreground">提示词</span>}
-        {type === "llm" && !!history.length && <select title="当前输出" className="max-w-60 truncate rounded-lg bg-muted p-1 font-mono"
+        {type === "llm" && !!history.length && <select disabled={locked} title={locked?"请先解锁当前版本":"当前输出"} className="max-w-60 truncate rounded-lg bg-muted p-1 font-mono"
           value={history.find(o => o.active)?.id??""} onChange={e => void chooseOutput(e.target.value)}>
           {!history.some(o=>o.active)&&<option disabled value="">选择历史版本</option>}
-          {history.map((o,i) => <option key={o.id} value={o.id}>v{history.length-i} · {new Date(o.createdAt).toLocaleString()} · {o.params.providerName} {o.model}</option>)}
+          {history.map((o,i) => <option key={o.id} value={o.id}>v{o.ordinal ?? history.length-i} · {new Date(o.createdAt).toLocaleString()} · {o.params.providerName} {o.model}</option>)}
         </select>}
+        {type==="llm" && (history[0]?.total ?? 0)>history.length && <button className="version-action" onClick={()=>void loadHistory(id,true)}>加载更早版本</button>}
         <button className="ml-auto" title="缩小文字" disabled={font <= 60} onClick={() => setFont(font-10)}><Minus size={14} /></button>
         <span className="w-10 text-center font-mono tabular-nums">{font}%</span>
         <button title="放大文字" disabled={font >= 200} onClick={() => setFont(font+10)}><Plus size={14} /></button>
@@ -189,7 +192,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         <PromptAssistant id={id} prompt={data.prompt}/>
         <button className="composer-trigger ml-auto" title="运行含下游 (Ctrl+Shift+Enter)" disabled={!!running.length || !!missing || count > 1} onClick={() => run(true)}><Workflow size={16} /></button>
         {running.length ? <button className="node-primary" title="取消剩余任务" onClick={() => running.forEach(t => void taskAction(t))}><Square size={12} />取消{running.length > 1 && ` ${running.length} 项`}</button>
-          : <button className="composer-run" disabled={!!missing} title={missing || "生成 (Ctrl+Enter)"} onClick={() => run(false)}><ArrowUp size={18} /></button>}
+          : <button className="composer-run" disabled={locked || !!missing} title={locked?"请先解锁当前版本":missing || "生成 (Ctrl+Enter)"} onClick={() => run(false)}><ArrowUp size={18} /></button>}
       </div>
     </div>
   </>;

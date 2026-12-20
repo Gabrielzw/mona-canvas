@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -123,6 +124,33 @@ pub struct Job {
 }
 
 impl Job {
+    // Compare the frozen request, including immutable input versions. Layout,
+    // queue parameters, pricing and display names do not affect generation.
+    pub fn fingerprint(&self, count: u8) -> String {
+        digest(
+            &serde_json::json!([
+                self.settings.id,
+                self.url(),
+                self.settings.jik,
+                self.kind,
+                self.model,
+                (self.kind == Kind::Video).then_some(&self.settings.video_path),
+                self.prompt,
+                self.card_context,
+                self.temperature,
+                self.size,
+                self.duration,
+                self.frame,
+                self.reference,
+                self.references,
+                self.first,
+                self.last,
+                count
+            ])
+            .to_string(),
+        )
+    }
+
     pub fn remap_dependencies(&mut self, ids: &HashMap<String, String>) {
         fn update(id: &mut String, ids: &HashMap<String, String>) {
             if let Some(new) = ids.get(id) {
@@ -260,6 +288,195 @@ pub struct Plan {
     pub id: String,
     pub node: String,
     pub job: Job,
+}
+
+pub fn digest(raw: &str) -> String {
+    let bytes = Sha256::digest(raw.as_bytes());
+    bytes.iter().map(|v| format!("{v:02x}")).collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    pub revision: String,
+    pub states: std::collections::BTreeMap<String, &'static str>,
+    quotes: HashMap<String, Quote>,
+}
+
+#[derive(Serialize)]
+struct Quote {
+    provider: String,
+    model: String,
+    currency: String,
+    price: Option<f64>,
+}
+
+pub(crate) fn restored_fingerprints(
+    raw: &str,
+    sites: &[Settings],
+    outputs: HashMap<&str, &str>,
+    cards: &[Card],
+) -> AppResult<HashMap<String, String>> {
+    let graph: Graph = serde_json::from_str(raw)?;
+    fingerprints(&graph, sites, outputs, cards)
+}
+
+fn fingerprints(
+    graph: &Graph,
+    sites: &[Settings],
+    outputs: HashMap<&str, &str>,
+    cards: &[Card],
+) -> AppResult<HashMap<String, String>> {
+    let mut planner = Planner {
+        nodes: graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect(),
+        incoming: HashMap::new(),
+        scheduled: HashMap::new(),
+        outputs,
+        dependencies: vec![],
+        remaining: 4096,
+    };
+    for edge in &graph.edges {
+        if !planner.nodes.contains_key(edge.source.as_str())
+            || !planner.nodes.contains_key(edge.target.as_str())
+        {
+            return Err(AppError::Ai("画布连线无效".into()));
+        }
+        planner.incoming.entry(&edge.target).or_default().push(edge);
+    }
+    let mut fingerprints = HashMap::new();
+    for node in &graph.nodes {
+        if !planner.outputs.contains_key(node.id.as_str()) {
+            continue;
+        }
+        let Some(kind) = node.kind() else { continue };
+        let site = match node.string("providerId") {
+            "" => "primary",
+            id => id,
+        };
+        let Some(settings) = sites.iter().find(|s| s.id == site) else {
+            continue;
+        };
+        planner.remaining = 4096;
+        let Ok(mut job) = planner.job(node, kind, settings) else {
+            continue;
+        };
+        if job.bind_cards(node, cards).is_err() {
+            continue;
+        }
+        let count = if node.ty == "image" {
+            node.data["count"].as_u64().unwrap_or(1) as u8
+        } else {
+            1
+        };
+        fingerprints.insert(node.id.clone(), job.fingerprint(count));
+    }
+    Ok(fingerprints)
+}
+
+pub fn review(
+    raw: &str,
+    sites: &[Settings],
+    outputs: &[Output],
+    cards: &[Card],
+) -> AppResult<Review> {
+    let graph: Graph = serde_json::from_str(raw)?;
+    let active: HashMap<_, _> = outputs
+        .iter()
+        .filter(|o| o.active)
+        .map(|o| (o.node_id.as_str(), o))
+        .collect();
+    let hashes = fingerprints(
+        &graph,
+        sites,
+        active.iter().map(|(&id, o)| (id, o.id.as_str())).collect(),
+        cards,
+    )?;
+    let mut children = HashMap::<_, Vec<_>>::new();
+    for edge in &graph.edges {
+        children
+            .entry(edge.source.as_str())
+            .or_default()
+            .push(edge.target.as_str());
+    }
+    let mut states = std::collections::BTreeMap::new();
+    let mut quotes = HashMap::new();
+    let mut changed = vec![];
+    for node in &graph.nodes {
+        let Some(kind) = node.kind() else { continue };
+        let site = match node.string("providerId") {
+            "" => "primary",
+            id => id,
+        };
+        let settings = sites.iter().find(|s| s.id == site);
+        if let Some(s) = settings.filter(|_| node.ty != "frame") {
+            let model = match node.string("model") {
+                "" => match kind {
+                    Kind::Llm => &s.llm,
+                    Kind::Image => &s.image,
+                    Kind::Video => &s.video,
+                }
+                .trim(),
+                name => name,
+            };
+            quotes.insert(
+                node.id.clone(),
+                Quote {
+                    provider: s.name.clone(),
+                    model: model.into(),
+                    currency: s.currency.clone(),
+                    price: s.rules.get(model).and_then(|r| r.price),
+                },
+            );
+        }
+        let state = match active.get(node.id.as_str()) {
+            None => "empty",
+            Some(o) if o.params["locked"] == true => "locked",
+            Some(o) => {
+                let current = hashes.get(&node.id).map(String::as_str);
+                if o.text.is_none() && !std::path::Path::new(&o.file_path).is_file() {
+                    "missing"
+                } else if o.params["fingerprint"].is_null() {
+                    "legacy"
+                } else if current.is_some() && current == o.params["fingerprint"].as_str() {
+                    "fresh"
+                } else {
+                    "changed"
+                }
+            }
+        };
+        if !matches!(state, "fresh" | "locked") {
+            changed.push(node.id.as_str());
+        }
+        states.insert(node.id.clone(), state);
+    }
+    // Text pass-through nodes also carry invalidation. Locks stop it.
+    let mut visited = HashSet::new();
+    while let Some(id) = changed.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        for &child in children.get(id).into_iter().flatten() {
+            if let Some(state) = states.get_mut(child) {
+                if *state == "locked" {
+                    continue;
+                }
+                if *state == "fresh" {
+                    *state = "waiting";
+                }
+            }
+            changed.push(child);
+        }
+    }
+    let versions: std::collections::BTreeMap<_, _> =
+        active.iter().map(|(id, o)| (id, &o.id)).collect();
+    let revision = digest(&serde_json::to_string(&(
+        raw, versions, &states, sites, cards,
+    ))?);
+    Ok(Review {
+        revision,
+        states,
+        quotes,
+    })
 }
 
 struct Planner<'a> {

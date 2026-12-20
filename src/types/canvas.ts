@@ -66,6 +66,7 @@ export interface NoteNodeData extends Record<string, unknown> {
 
 export interface GroupNodeData extends Record<string, unknown> {
   title: string;
+  storyRowId?: string;
   members?: string[];
   collapsed?: boolean;
   color?: string;

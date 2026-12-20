@@ -1,5 +1,7 @@
 import { Handle, Position, useConnection } from "@xyflow/react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { LockKeyhole, LockKeyholeOpen, Pencil, Plus, Trash2 } from "lucide-react";
+import { toggleLock, useTasks } from "@/stores/tasks";
+import { stateLabels } from "@/lib/ai";
 import { Popover } from "radix-ui";
 import { useRef, useState, type ReactNode } from "react";
 import { catalog, nodeIcons, NodeChoices } from "./NodeChoices";
@@ -96,9 +98,25 @@ function Ports({ id, type }: Pick<ShellProps, "id" | "type">) {
   </>;
 }
 
+function OutputLock({ id }: { id: string }) {
+  const output = useTasks(s => s.activeOutputByNodeId.get(id));
+  const state = useTasks(s => s.workflow?.states[id]);
+  if (!output) return null;
+  const locked = !!output.params.locked;
+  const Icon = locked ? LockKeyhole : LockKeyholeOpen;
+  return <button className={`nodrag flex shrink-0 items-center gap-1 rounded-full px-2 py-1 hover:bg-accent ${
+    locked ? "bg-accent text-foreground" : state && state !== "fresh" ? "text-warning" : "text-muted-foreground"}`}
+    aria-pressed={locked} title={locked ? "解锁当前版本" : "锁定当前版本，批量运行时跳过"}
+    onClick={() => void toggleLock(output)}>
+    <Icon size={12}/>{locked ? "已锁定" : state && state !== "locked" && state !== "empty" ? stateLabels[state] : ""}
+  </button>;
+}
+
 export function NodeShell({ id, type, title, selected, status, children }: ShellProps) {
   return <div className="canvas-node" data-selected={selected}>
-    <NodeHeading id={id} type={type} title={title} status={status} />
+    <NodeHeading id={id} type={type} title={title} status={<>{status}
+      {["llm", "image", "video", "frame"].includes(type) && <OutputLock id={id}/>}
+    </>} />
     {children}
     {!!NODE_PORTS[type].length && <Ports id={id} type={type} />}
   </div>;

@@ -1,7 +1,12 @@
 import { Thumbnail } from "@/components/common/Thumbnail";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { invoke } from "@tauri-apps/api/core";
+import { track } from "@/lib/import-media";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
+  Archive,
+  ArchiveRestore,
   Copy,
   FolderOpen,
   FolderPlus,
@@ -61,6 +66,33 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState("");
+  const [backupBusy, setBackupBusy] = useState(false);
+  async function backup(project?: ProjectSummary) {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setBackupStatus("");
+    setActionError(null);
+    const filters = [{ name: "Mona Canvas 项目备份", extensions: ["monabackup"] }];
+    try {
+      if (project) {
+        const path = await save({filters, title:"备份完整项目", defaultPath:`${project.name.replace(/[\\/:*?"<>|]/g,"_")}.monabackup`});
+        if (!path) return;
+        setBackupStatus(`正在备份「${project.name}」的素材、版本和分镜…`);
+        await track(invoke<void>("backup_project", {projectId: project.id, path}));
+        setBackupStatus(`备份完成 · ${path}`);
+      } else {
+        const path = await open({filters, title:"恢复为独立项目", multiple:false});
+        if (!path) return;
+        setBackupStatus("正在校验备份并恢复为独立项目…");
+        const id = await track(invoke<string>("restore_project_backup", {path}));
+        await useProjectStore.getState().fetchProjects();
+        setBackupStatus("项目已恢复");
+        onOpenProject(id);
+      }
+    } catch (e) { setBackupStatus(""); setActionError(String(e)); }
+    finally { setBackupBusy(false); }
+  }
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -160,6 +192,9 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" className="rounded-full" disabled={backupBusy || !isDesktop} onClick={()=>void backup()}>
+              <ArchiveRestore/>恢复备份
+            </Button>
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
@@ -186,6 +221,7 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
           </div>
         </div>
 
+        {backupStatus && <p role="status" className="break-all text-xs text-muted-foreground">{backupStatus}</p>}
         {/* Inline create project form */}
         <AnimatePresence>
           {creating && (
@@ -329,6 +365,7 @@ export function HomePage({ systemInfo, onOpenProject }: HomePageProps) {
                 onRenameCommit={() => void handleRenameSubmit(project.id)}
                 onRenameCancel={() => setRenamingId(null)}
                 onDuplicate={() => void handleDuplicate(project.id)}
+                onBackup={() => void backup(project)}
                 onOpenFolder={() => void handleOpenFolder(project.id)}
                 onRequestDelete={() => setConfirmDeleteId(project.id)}
                 onCancelDelete={() => setConfirmDeleteId(null)}
@@ -355,6 +392,7 @@ interface ProjectCardProps {
   onRenameCommit: () => void;
   onRenameCancel: () => void;
   onDuplicate: () => void;
+  onBackup: () => void;
   onOpenFolder: () => void;
   onRequestDelete: () => void;
   onCancelDelete: () => void;
@@ -374,6 +412,7 @@ function ProjectCard({
   onRenameCommit,
   onRenameCancel,
   onDuplicate,
+  onBackup,
   onOpenFolder,
   onRequestDelete,
   onCancelDelete,
@@ -507,6 +546,9 @@ function ProjectCard({
             <div className="flex items-center gap-0.5">
               <CardIconBtn title="重命名" onClick={onStartRename}>
                 <Pencil className="size-3.5" />
+              </CardIconBtn>
+              <CardIconBtn title="备份完整项目" onClick={onBackup} disabled={busy}>
+                <Archive className="size-3.5" />
               </CardIconBtn>
               <CardIconBtn title="复制项目" onClick={onDuplicate} disabled={busy}>
                 <Copy className="size-3.5" />

@@ -35,7 +35,7 @@ export const TypedEdge = memo(function TypedEdge({
   });
 
   const color = selected ? "var(--foreground)" : getEdgeColorVar(data?.portType);
-  const running = useTasks(s => s.tasks.some(t => t.nodeId === target && !t.finishedAt && t.status !== "pending"));
+  const running = useTasks(s => s.tasksByNodeId.get(target)?.some(t => !t.finishedAt && t.status !== "pending"));
 
   return (
     <><BaseEdge

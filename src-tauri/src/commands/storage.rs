@@ -42,7 +42,7 @@ pub struct Report {
 }
 
 // Only visit regular entries below data/, including on Windows with junctions.
-fn safe(paths: &DataPaths, path: &Path) -> bool {
+pub(super) fn safe(paths: &DataPaths, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(&paths.data_root) else {
         return false;
     };
@@ -57,6 +57,111 @@ fn safe(paths: &DataPaths, path: &Path) -> bool {
         }
     }
     path.is_file()
+}
+
+// Keep all node, shot, version and snapshot references intact. A file that
+// reappears between inspection and publication must never be overwritten.
+fn relink(paths: &DataPaths, db: &Database, id: &str, original: &Path) -> AppResult<()> {
+    let (file,thumb,project,kind,size):(String,Option<String>,Option<String>,String,Option<u64>)=db.conn.lock().unwrap().query_row(
+        "SELECT file_path,thumb_path,project_id,type,json_extract(meta_json,'$.sizeBytes') FROM assets WHERE id=?1",
+        [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+    let dest = Path::new(&file);
+    let root = match project.as_deref() {
+        Some(p) => paths.project_root(p)?,
+        None => paths.global_assets_dir.clone(),
+    };
+    let parent = dest
+        .parent()
+        .ok_or_else(|| AppError::InvalidConfig("素材路径无效".into()))?;
+    let allowed = if project.is_some() {
+        parent == root.join("inputs") || parent == root.join("outputs")
+    } else {
+        parent == root
+    };
+    if !allowed || dest.try_exists()? || !original.is_file() {
+        return Err(AppError::InvalidConfig(
+            "请检查原件，目标已存在或路径无效".into(),
+        ));
+    }
+    let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ext.is_empty()
+        || !original
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case(ext))
+        || size.is_some_and(|n| original.metadata().map_or(true, |m| m.len() != n))
+    {
+        return Err(AppError::InvalidConfig(
+            "原件格式或文件大小不符，请选择原始文件".into(),
+        ));
+    }
+    let mut dir = paths.data_root.clone();
+    for part in parent
+        .strip_prefix(&paths.data_root)
+        .map_err(|_| AppError::InvalidConfig("素材目录无效".into()))?
+        .components()
+    {
+        dir.push(part);
+        if !dir.try_exists()? {
+            fs::create_dir(&dir)?;
+        }
+        if linked(&dir.symlink_metadata()?) {
+            return Err(AppError::InvalidConfig("素材目录不能是链接".into()));
+        }
+    }
+    let temp = parent.join(format!("{}.{}", Uuid::new_v4(), ext));
+    let poster = parent.join(format!("{}.jpg", Uuid::new_v4()));
+    let result = (|| {
+        fs::copy(original, &temp)?;
+        match kind.as_str() {
+            "image" => {
+                media::generate_image_thumbnail(&temp, &poster).map_err(AppError::InvalidConfig)?;
+            }
+            "video" => {
+                media::ffmpeg::poster(&temp, &poster)
+                    .ok_or_else(|| AppError::Ai("无法读取所选视频".into()))?;
+            }
+            "audio" => media::ffmpeg::check_audio(&temp)?,
+            _ => return Err(AppError::Ai("素材类型无效".into())),
+        }
+        let conn = db.conn.lock().unwrap();
+        if !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE id=?1 AND file_path=?2)",
+            [id, &file],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(AppError::NotFound("素材已被移除".into()));
+        }
+        if fs::hard_link(&temp, dest).is_err() {
+            let mut source = fs::File::open(&temp)?;
+            let mut output = fs::File::create_new(dest)?;
+            if let Err(err) =
+                std::io::copy(&mut source, &mut output).and_then(|_| output.sync_all())
+            {
+                drop(output);
+                let _ = fs::remove_file(dest);
+                return Err(err.into());
+            }
+        }
+        if let Some(thumb) = thumb.as_deref().map(Path::new) {
+            let dir = root.join("thumbnails");
+            if thumb.parent() == Some(&dir)
+                && dir.symlink_metadata().is_ok_and(|m| !linked(&m))
+                && poster.is_file()
+            {
+                let _ = fs::rename(&poster, thumb);
+            }
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_file(temp);
+    let _ = fs::remove_file(poster);
+    result
+}
+
+#[tauri::command]
+pub async fn relink_asset(state: State<'_, AppState>, id: String, path: PathBuf) -> AppResult<()> {
+    with_media(&state, move |paths, db| relink(paths, db, &id, &path)).await
 }
 fn thumb_file(paths: &DataPaths, path: &Path) -> bool {
     path.parent()
@@ -394,6 +499,13 @@ mod tests {
         assert!(scan(&paths, &db, false, false).unwrap().thumbnails > 0);
         assert_eq!(scan(&paths, &db, false, true).unwrap().thumbnails, 0);
         assert!(Path::new(&pic.file_path).exists());
+        fs::remove_file(&pic.file_path).unwrap();
+        assert!(relink(&paths, &db, &pic.asset_id, &wav).is_err());
+        assert!(!Path::new(&pic.file_path).exists());
+        relink(&paths, &db, &pic.asset_id, &img).unwrap();
+        assert!(same(&pic.file_path, img.to_str().unwrap()).unwrap());
+        assert!(Path::new(pic.thumb_path.as_ref().unwrap()).is_file());
+        assert!(relink(&paths, &db, &pic.asset_id, &img).is_err());
         drop(db);
         fs::remove_dir_all(root).unwrap();
     }

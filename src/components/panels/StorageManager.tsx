@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { FolderOpen, Trash2 } from "lucide-react";
 import { library } from "@/lib/library";
@@ -35,6 +36,7 @@ const size = (n: number) => formatBytes(n) || "0 B";
 export function StorageManager() {
   const [report, setReport] = useState<Report>();
   const [find, setFind] = useState(false);
+  const [missingOnly, setMissingOnly] = useState(false);
   const [minimum, setMinimum] = useState("");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(50);
@@ -65,6 +67,20 @@ export function StorageManager() {
   useEffect(() => {
     void scan();
   }, []);
+  async function relink(entry: Entry) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const path = await open({ title: `找回原件 · ${entry.name}`, multiple: false,
+        filters: [{ name: "原始文件", extensions: [entry.path.split(".").pop()!] }] });
+      if (!path) return;
+      await invoke("relink_asset", { id: entry.id, path });
+      await scan();
+      setMessage(`已将「${entry.name}」复制回素材目录，关联的节点、分镜与历史版本可继续使用。`);
+    } catch (err) { setError(String(err)); }
+    finally { setBusy(false); }
+  }
   async function inspect(entry: Entry, remove = false) {
     setBusy(true);
     setError("");
@@ -85,8 +101,8 @@ export function StorageManager() {
     report?.files
       .filter(
         (f) =>
-          (!find || f.duplicate !== null) &&
-          f.bytes >= Number(minimum) * 1048576 &&
+          (!find || f.duplicate !== null) && (!missingOnly || f.missing) &&
+          (missingOnly || f.bytes >= Number(minimum) * 1048576) &&
           `${f.project} ${f.name} ${f.path}`.toLowerCase().includes(query.trim().toLowerCase()),
       )
       .sort((a, b) => (find ? a.duplicate! - b.duplicate! : b.bytes - a.bytes)) ?? [];
@@ -132,7 +148,10 @@ export function StorageManager() {
           />{" "}
           MB
         </label>
-        <button className="version-action" aria-pressed={find} onClick={() => void scan(!find)}>
+        <button className="version-action" aria-pressed={missingOnly} onClick={() => {setFind(false); setMissingOnly(!missingOnly);}}>
+          缺失 {report?.files.filter(f=>f.missing).length ?? 0}
+        </button>
+        <button className="version-action" aria-pressed={find} onClick={() => {setMissingOnly(false); void scan(!find);}}>
           {find ? "查看全部" : "查找重复素材"}
         </button>
         <button className="version-action" onClick={() => void scan(find)}>
@@ -188,6 +207,7 @@ export function StorageManager() {
               </p>
             </div>
             <span className="font-mono tabular-nums">{f.missing ? "缺失" : size(f.bytes)}</span>
+            {f.missing ? <button className="node-primary" onClick={()=>void relink(f)}>重新关联</button> : <>
             <button
               className="version-action"
               disabled={f.missing}
@@ -205,6 +225,7 @@ export function StorageManager() {
               <Trash2 size={14} />
               删除原文件
             </button>
+            </>}
           </div>
         ))}
         {rows.length > limit && (

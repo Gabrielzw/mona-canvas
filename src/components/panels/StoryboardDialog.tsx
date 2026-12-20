@@ -5,7 +5,7 @@ import { useReactFlow } from "@xyflow/react";
 import { bounds } from "@/lib/canvas-geometry";
 import { toAssetUrl } from "@/lib/ipc";
 import { snapshots } from "@/lib/snapshots";
-import { shotAt, shotSource } from "@/lib/storyboard";
+import { shotAt, shotSource, compareShots } from "@/lib/storyboard";
 import { useTasks } from "@/stores/tasks";
 import { Button } from "@/components/ui/button";
 import { ai } from "@/lib/ai";
@@ -99,6 +99,9 @@ function Editor({
   const offset = useRef(0);
   const { setCenter } = useReactFlow();
   const outputs = useTasks((s) => s.outputs);
+  const workflow=useTasks(s=>s.workflow);
+  const nodes=useCanvasStore(s=>s.nodes);
+  const rows=useCanvasStore(s=>s.storyPlan?.rows);
   useEffect(
     () => () => {
       if (proxy) void composition.release(proxy.assetId).catch(() => {});
@@ -110,7 +113,9 @@ function Editor({
   const board = saved ?? { shots: initial ?? [], portrait: false, narration: null };
   const { shots, portrait, narration } = board;
   const byId = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
-  const videos = assets.filter((a) => a.kind === "video");
+  const videos = useMemo(()=>assets.filter((a) => a.kind === "video"),[assets]);
+  const currentShots=useMemo(()=>canvasShots(nodes,outputs,videos,rows,true),[nodes,outputs,videos,rows]);
+  const {updated,additions,outdated}=useMemo(()=>compareShots(shots,currentShots,byId),[shots,currentShots,byId]);
   const audio = assets.filter((a) => a.kind === "audio");
   const state = useCanvasStore.getState;
   const edit = (patch: Partial<Storyboard>) => {
@@ -124,7 +129,7 @@ function Editor({
 
   useEffect(() => {
     let active = true;
-    void Promise.all([library.list(projectId), ai.outputs(projectId)])
+    void Promise.all([library.list(projectId), ai.outputs(projectId,undefined,0)])
       .then(([items, outputs]) => {
         if (!active) return;
         setAssets(items);
@@ -133,6 +138,7 @@ function Editor({
             state().nodes,
             outputs,
             items.filter((a) => a.kind === "video"),
+            state().storyPlan?.rows,
           ),
         );
       })
@@ -143,6 +149,17 @@ function Editor({
       active = false;
     };
   }, [projectId, state]);
+
+  // A video may finish while the editor is open. Add only that result and
+  // leave any measured durations and manual cuts intact.
+  useEffect(()=>{
+    if(!initial)return;
+    const videoNodes=new Map(nodes.filter(n=>n.type==="video").map(n=>[n.id,n.data.title]));
+    const additions=outputs.flatMap((o):Asset[]=>o.active && o.assetId && !byId.has(o.assetId) && videoNodes.has(o.nodeId)
+      ? [{id:o.assetId,name:videoNodes.get(o.nodeId)!,kind:"video",filePath:o.filePath,thumbPath:o.thumbPath,meta:{nodeId:o.nodeId},createdAt:o.createdAt,content:null,tags:[]}]
+      : []);
+    if(additions.length)setAssets(items=>[...additions,...items]);
+  },[outputs,initial,byId,nodes]);
 
   // Only probe legacy/generated assets actually used by this sequence.
   const missing = shots.find(
@@ -178,7 +195,7 @@ function Editor({
     shots.findIndex((s) => s.id === current),
   );
   const shot = shots[index];
-  const source = shot && shotSource(shot, state().nodes, outputs);
+  const source = shot && shotSource({...shot,nodeId:shot.nodeId ?? byId.get(shot.assetId)?.meta.nodeId}, nodes, outputs);
   const active = outputs.find((o) => o.active && o.nodeId === source?.id);
   const replacement = source?.type === "videoInput" ? source.data.assetId : active?.assetId;
   const locate = async () => {
@@ -303,9 +320,10 @@ function Editor({
               <Button
                 className="rounded-full"
                 size="xs"
-                onClick={() =>
-                  edit({ shots: shots.map((s) => (s.id === shot.id ? { ...s, assetId: replacement } : s)) })
-                }
+                onClick={() => {
+                  edit({ shots: shots.map((s) => (s.id === shot.id ? { ...s, assetId: replacement } : s)) });
+                  setBeforeReset(shots);
+                }}
               >
                 换用节点当前版本
               </Button>
@@ -332,7 +350,17 @@ function Editor({
             onSeeked={(e) => select(shots[shotAt(frames, e.currentTarget.currentTime)].id)}
           />
         )}
-        <div className="flex items-center gap-2">
+        {(outdated.size>0 || additions.length>0 || beforeReset) && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted p-2">
+          {!!outdated.size && <button className="version-action border" onClick={()=>{
+            edit({shots:updated});setBeforeReset(shots);
+          }}>换用当前版本 · {outdated.size} 镜</button>}
+          {!!additions.length && <button className="version-action border" onClick={()=>{
+            edit({shots:[...shots,...additions]});setBeforeReset(shots);
+          }}>追加未收录 · {additions.length} 镜</button>}
+          <span className="text-muted-foreground">保留已有裁剪和顺序</span>
+          {beforeReset && <button className="version-action ml-auto" onClick={()=>edit({shots:beforeReset})}>撤销上次调整</button>}
+        </div>}
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">
             镜头序列 · <span className="font-mono tabular-nums">{shots.length}</span>
           </span>
@@ -344,16 +372,13 @@ function Editor({
               variant="outline"
               size="xs"
               className="rounded-full"
-              title="用画布中选中的视频（未选时取全部）替换镜头和裁剪，按从左到右排列"
+              title="用画布中选中的视频（未选时取全部）替换镜头和裁剪，智能分镜按草稿顺序排列"
               onClick={() => {
-                if (beforeReset) edit({ shots: beforeReset });
-                else {
-                  edit({ shots: initial });
-                  setBeforeReset(shots);
-                }
+                edit({ shots: canvasShots(nodes,outputs,videos,rows) });
+                setBeforeReset(shots);
               }}
             >
-              {beforeReset ? "撤销重置" : "从画布重置"}
+              从画布重置
             </Button>
           )}
           <select
@@ -380,6 +405,8 @@ function Editor({
           <ShotList
             key={busy ? "render" : "edit"}
             shots={shots}
+            outdated={outdated}
+            states={workflow?.states}
             assets={byId}
             busy={busy}
             current={shot.id}

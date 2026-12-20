@@ -33,12 +33,18 @@ pub struct Task {
     #[serde(skip)]
     pub external: Option<String>,
     pub resumable: bool,
+    pub archived: bool,
+    pub superseded: bool,
+    pub seq: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<Output>,
 }
 
 const SELECT: &str =
     "SELECT id,project_id,node_id,status,progress,error_msg,created_at,finished_at,model,
     json_extract(input_json,'$.title'), task_type,external_task_id,
-    json_extract(input_json,'$.batch'),json_extract(input_json,'$.retry_of'),COALESCE(json_extract(input_json,'$.settings.id'),'primary') FROM tasks";
+    json_extract(input_json,'$.batch'),json_extract(input_json,'$.retry_of'),COALESCE(json_extract(input_json,'$.settings.id'),'primary'), COALESCE(json_extract(input_json,'$.archived'),0),rowid,
+    CASE WHEN status IN ('failed','cancelled') THEN EXISTS(SELECT 1 FROM tasks r WHERE r.project_id=tasks.project_id AND json_extract(r.input_json,'$.retry_of')=tasks.id) ELSE 0 END FROM tasks";
 fn task(row: &Row) -> rusqlite::Result<Task> {
     let external: Option<String> = row.get(11)?;
     Ok(Task {
@@ -56,6 +62,10 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
         finished_at: row.get(7)?,
         model: row.get(8)?,
         provider_id: row.get(14)?,
+        archived: row.get(15)?,
+        seq: row.get(16)?,
+        superseded: row.get(17)?,
+        output: None,
         title: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
         kind: row.get(10)?,
         resumable: external.is_some(),
@@ -63,9 +73,11 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
     })
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Output {
+    pub ordinal: usize,
+    pub total: usize,
     pub id: String,
     pub asset_id: Option<String>,
     pub prompt: String,
@@ -85,7 +97,100 @@ pub enum Readiness {
     Blocked,
 }
 
+#[derive(Serialize)]
+pub struct ProjectQueue {
+    pub id: String,
+    pub name: String,
+    pub paused: bool,
+    pub active: usize,
+    pub failed: usize,
+}
+
+#[derive(Serialize)]
+pub struct TaskPage {
+    pub projects: Vec<ProjectQueue>,
+    pub rows: Vec<Task>,
+    pub total: usize,
+}
+
+const RETRYABLE: &str = "status='failed' AND json_extract(input_json,'$.archived') IS NOT 1
+    AND NOT EXISTS(SELECT 1 FROM tasks r WHERE r.project_id=tasks.project_id AND json_extract(r.input_json,'$.retry_of')=tasks.id)";
+
 impl Database {
+    pub fn task_page(&self, project: Option<&str>, filter: &str, page: u32) -> AppResult<TaskPage> {
+        let condition = match filter {
+            "all" => "1",
+            "active" => "finished_at IS NULL",
+            "failed" => RETRYABLE,
+            "succeeded" => "status='succeeded'",
+            "cancelled" => "status='cancelled'",
+            _ => return Err(AppError::Ai("不支持的任务筛选条件".into())),
+        };
+        let conn = self.conn.lock().unwrap();
+        let mut stmt=conn.prepare(&format!("SELECT p.id,p.name,q.project_id IS NOT NULL,
+            (SELECT COUNT(*) FROM tasks WHERE project_id=p.id AND finished_at IS NULL),
+            (SELECT COUNT(*) FROM tasks WHERE project_id=p.id AND {RETRYABLE})
+            FROM projects p LEFT JOIN paused_projects q ON q.project_id=p.id ORDER BY 4 DESC,p.updated_at DESC"))?;
+        let projects = stmt
+            .query_map([], |r| {
+                Ok(ProjectQueue {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    paused: r.get(2)?,
+                    active: r.get(3)?,
+                    failed: r.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let scope = if project.is_some() {
+            "project_id=?1"
+        } else {
+            "?1 IS NULL"
+        };
+        let clause = format!("WHERE {scope} AND {condition}");
+        let total = conn.query_row(
+            &format!("SELECT COUNT(*) FROM tasks {clause}"),
+            [project],
+            |r| r.get(0),
+        )?;
+        let mut stmt = conn.prepare(&format!(
+            "{SELECT} {clause} ORDER BY rowid DESC LIMIT 30 OFFSET ?2"
+        ))?;
+        let rows = stmt
+            .query_map(params![project, i64::from(page) * 30], task)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(TaskPage {
+            projects,
+            rows,
+            total,
+        })
+    }
+
+    // A canvas needs the current batch per node, including earlier slots after a retry.
+    pub fn canvas_tasks(&self, project: &str) -> AppResult<Vec<Task>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt=conn.prepare(&format!("WITH latest AS (
+            SELECT max(rowid) AS seq FROM tasks WHERE project_id=?1 GROUP BY node_id
+        ) {SELECT} WHERE rowid IN (
+            SELECT seq FROM latest UNION
+            SELECT rowid FROM tasks WHERE project_id=?1 AND finished_at IS NULL UNION
+            SELECT rowid FROM tasks WHERE project_id=?1 AND json_extract(input_json,'$.batch.id') IN (
+                SELECT json_extract(input_json,'$.batch.id') FROM tasks WHERE rowid IN (SELECT seq FROM latest)
+            )
+        ) ORDER BY rowid DESC"))?;
+        let rows = stmt
+            .query_map([project], task)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+    pub fn batch_tasks(&self, project: &str, batch: &str) -> AppResult<Vec<Task>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt=conn.prepare(&format!("{SELECT} WHERE project_id=?1 AND json_extract(input_json,'$.batch.id')=?2 ORDER BY rowid DESC"))?;
+        let rows = stmt
+            .query_map(params![project, batch], task)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
     pub fn tasks(&self, project: Option<&str>) -> AppResult<Vec<Task>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
@@ -122,7 +227,7 @@ impl Database {
     }
 
     pub fn enqueue(&self, project: &str, plans: &[Plan], resume: Option<&str>) -> AppResult<()> {
-        self.enqueue_checked(project, plans, resume, false)
+        self.enqueue_checked(project, plans, resume, None)
     }
 
     pub fn enqueue_checked(
@@ -130,17 +235,33 @@ impl Database {
         project: &str,
         plans: &[Plan],
         resume: Option<&str>,
-        skip_completed: bool,
+        reviewed: Option<(&str, &[Output])>,
     ) -> AppResult<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        for p in plans {
-            // A result may have arrived since the UI calculated the plan.
-            // Reject the whole stale plan rather than billing twice or orphaning dependants.
-            if skip_completed && tx.query_row("SELECT EXISTS(SELECT 1 FROM node_outputs WHERE project_id=?1 AND node_id=?2 AND is_active=1)",
-                params![project,p.node],|r|r.get::<_,bool>(0))? {
-                return Err(AppError::Ai(format!("「{}」已有新结果，本批未提交。请核对清单后重试",p.job.title)));
+        if let Some((raw, outputs)) = reviewed {
+            let current: String = tx.query_row(
+                "SELECT canvas_json FROM projects WHERE id=?1",
+                [project],
+                |r| r.get(0),
+            )?;
+            let mut stmt=tx.prepare("SELECT id,COALESCE(json_extract(params_json,'$.locked'),0) FROM node_outputs WHERE project_id=?1 AND is_active=1")?;
+            let flags = stmt
+                .query_map([project], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+                })?
+                .collect::<Result<HashMap<_, _>, _>>()?;
+            if current != raw
+                || flags.len() != outputs.len()
+                || outputs
+                    .iter()
+                    .any(|o| flags.get(&o.id) != Some(&(o.params["locked"] == true)))
+            {
+                return Err(AppError::Ai("画布或选定版本已变化，请重新核对清单".into()));
             }
+        }
+        for p in plans {
+            check_unlocked(&tx, project, &p.node)?;
             let batch = p.job.batch.as_ref().map(|b| &b.id);
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND node_id=?2 AND finished_at IS NULL
                 AND (?3 IS NULL OR json_extract(input_json,'$.batch.id') IS NOT ?3))",
@@ -237,7 +358,7 @@ impl Database {
         let mut ready = HashSet::new();
         for id in ids {
             let task = self.task(id)?;
-            if task.project_id != project || task.status != "failed" {
+            if task.project_id != project || task.status != "failed" || task.archived {
                 return Err(AppError::Ai("只能重试当前项目的失败项".into()));
             }
             let mut job = self.job(id)?;
@@ -265,6 +386,9 @@ impl Database {
 
     pub fn retry(&self, id: &str, query_original: bool) -> AppResult<String> {
         let t = self.task(id)?;
+        if t.archived {
+            return Err(AppError::Ai("备份任务仅供查看，请在画布上重新运行".into()));
+        }
         if t.status != "failed" && t.status != "cancelled" {
             return Err(AppError::Ai("仅可重试失败或已取消的任务".into()));
         }
@@ -423,9 +547,15 @@ impl Database {
         } else {
             "文生视频"
         };
+        let count = job
+            .batch
+            .as_ref()
+            .filter(|b| !b.comparison)
+            .map_or(1, |b| b.count);
         let snapshot = serde_json::json!({
+            "fingerprint":job.fingerprint(count),
             "model":job.model,"providerId":job.settings.id,"providerName":job.settings.name, "template":template, "temperature":job.temperature,
-            "duration":job.duration, "size":job.size, "count":job.batch.as_ref().filter(|b|!b.comparison).map_or(1,|b|b.count),
+            "duration":job.duration, "size":job.size, "count":count,
             "videoMode":(job.kind==Kind::Video).then_some(mode),
             "frame":job.frame.as_ref().map(|(_,mode)|mode)
         });
@@ -441,13 +571,34 @@ impl Database {
     }
 
     pub fn outputs(&self, project: &str) -> AppResult<Vec<Output>> {
+        self.read_outputs(project, false)
+    }
+
+    pub fn read_outputs(&self, project: &str, active_only: bool) -> AppResult<Vec<Output>> {
+        self.output_page(project, None, if active_only { 0 } else { i64::MAX }, None)
+    }
+
+    pub fn output_page(
+        &self,
+        project: &str,
+        node: Option<&str>,
+        limit: i64,
+        exact: Option<&str>,
+    ) -> AppResult<Vec<Output>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt=conn.prepare("SELECT id,node_id,is_active,file_path,thumb_path,text_value,created_at,json_extract(params_json,'$.model'),
-            prompt_snapshot,params_json,(SELECT a.id FROM assets a WHERE a.project_id=o.project_id AND a.file_path=o.file_path LIMIT 1)
-            FROM node_outputs o WHERE project_id=?1 AND json_extract(params_json,'$.removed') IS NOT 1 ORDER BY rowid DESC")?;
+        let mut stmt=conn.prepare("WITH ranked AS (
+            SELECT rowid AS seq, row_number() OVER (PARTITION BY node_id ORDER BY rowid DESC) AS pos,
+            count(*) OVER (PARTITION BY node_id) AS total
+            FROM node_outputs WHERE project_id=?1 AND (?2 IS NULL OR node_id=?2)
+            AND (?3<>0 OR is_active=1) AND json_extract(params_json,'$.removed') IS NOT 1)
+            SELECT id,node_id,is_active,file_path,thumb_path,text_value,created_at,json_extract(params_json,'$.model'),
+            prompt_snapshot,params_json,(SELECT a.id FROM assets a WHERE a.project_id=o.project_id AND a.file_path=o.file_path LIMIT 1),total-pos+1,total
+            FROM ranked JOIN node_outputs o ON o.rowid=ranked.seq WHERE (pos<=?3 OR is_active=1) AND (?4 IS NULL OR o.id=?4) ORDER BY seq DESC")?;
         let rows = stmt
-            .query_map([project], |r| {
+            .query_map(params![project, node, limit, exact], |r| {
                 Ok(Output {
+                    ordinal: r.get(11)?,
+                    total: r.get(12)?,
                     id: r.get(0)?,
                     node_id: r.get(1)?,
                     active: r.get(2)?,
@@ -465,10 +616,22 @@ impl Database {
         Ok(rows)
     }
 
+    pub fn lock_output(&self, project: &str, id: &str, locked: bool) -> AppResult<()> {
+        let changed=self.conn.lock().unwrap().execute("UPDATE node_outputs SET params_json=json_set(params_json,'$.locked',json(?3))
+            WHERE project_id=?1 AND id=?2 AND is_active=1 AND NOT EXISTS(
+                SELECT 1 FROM tasks t WHERE t.project_id=?1 AND t.node_id=node_outputs.node_id AND t.finished_at IS NULL)",
+            params![project,id,if locked {"true"} else {"false"}])?;
+        if changed == 0 {
+            return Err(AppError::Ai("请等待生成结束并确认当前选定版本".into()));
+        }
+        Ok(())
+    }
+
     pub fn select_output(&self, project: &str, id: &str) -> AppResult<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let node: String = tx.query_row("SELECT node_id FROM node_outputs WHERE project_id=?1 AND id=?2 AND json_extract(params_json,'$.removed') IS NOT 1",params![project,id],|r|r.get(0))?;
+        check_unlocked(&tx, project, &node)?;
         tx.execute(
             "UPDATE node_outputs SET is_active=(id=?2) WHERE project_id=?1 AND node_id=?3",
             params![project, id, node],
@@ -489,6 +652,9 @@ impl Database {
             params![project, id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        if active {
+            check_unlocked(&tx, project, &node)?;
+        }
         tx.execute("UPDATE node_outputs SET is_active=0,params_json=json_set(params_json,'$.removed',1) WHERE id=?1",[id])?;
         if active {
             tx.execute("UPDATE node_outputs SET is_active=1 WHERE id=(SELECT id FROM node_outputs WHERE project_id=?1 AND node_id=?2 AND json_extract(params_json,'$.removed') IS NOT 1 ORDER BY rowid DESC LIMIT 1)", params![project,node])?;
@@ -526,4 +692,12 @@ impl Database {
         path.map(PathBuf::from)
             .ok_or_else(|| AppError::Ai("找不到当前项目中的素材".into()))
     }
+}
+
+fn check_unlocked(conn: &rusqlite::Connection, project: &str, node: &str) -> AppResult<()> {
+    if conn.query_row("SELECT EXISTS(SELECT 1 FROM node_outputs WHERE project_id=?1 AND node_id=?2 AND is_active=1 AND json_extract(params_json,'$.locked')=1)",
+        params![project,node], |row|row.get::<_,bool>(0))? {
+        return Err(AppError::Ai("当前版本已锁定，请先在节点上解锁".into()));
+    }
+    Ok(())
 }

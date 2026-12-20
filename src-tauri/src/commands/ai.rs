@@ -95,14 +95,46 @@ pub fn run_node(
 }
 
 #[tauri::command]
-pub fn run_group(
+pub async fn run_group(
     queue: State<'_, Arc<Queue>>,
     project_id: String,
     members: Vec<String>,
     skip_completed: Option<bool>,
+    revision: String,
 ) -> AppResult<usize> {
-    let _gate = super::updater::submission_guard()?;
-    queue.run_group(&project_id, &members, skip_completed.unwrap_or(false))
+    let queue = queue.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _gate = super::updater::submission_guard()?;
+        queue.run_group(
+            &project_id,
+            &members,
+            skip_completed.unwrap_or(false),
+            Some(&revision),
+        )
+    })
+    .await
+    .map_err(|err| AppError::Internal(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn review_workflow(
+    queue: State<'_, Arc<Queue>>,
+    project_id: String,
+) -> AppResult<crate::engine::Review> {
+    let queue = queue.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || queue.review(&project_id))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn lock_output(
+    state: State<'_, AppState>,
+    project_id: String,
+    id: String,
+    locked: bool,
+) -> AppResult<()> {
+    state.db.lock_output(&project_id, &id, locked)
 }
 
 #[tauri::command]
@@ -191,8 +223,31 @@ pub fn retry_selected(
 }
 
 #[tauri::command]
-pub fn list_tasks(state: State<'_, AppState>, project_id: String) -> AppResult<Vec<Task>> {
-    state.db.tasks(Some(&project_id))
+pub async fn list_tasks(
+    state: State<'_, AppState>,
+    project_id: String,
+    batch_id: Option<String>,
+) -> AppResult<Vec<Task>> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || match batch_id {
+        Some(id) => db.batch_tasks(&project_id, &id),
+        None => db.canvas_tasks(&project_id),
+    })
+    .await
+    .map_err(|err| AppError::Internal(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn task_page(
+    state: State<'_, AppState>,
+    project_id: Option<String>,
+    filter: String,
+    page: u32,
+) -> AppResult<crate::engine::store::TaskPage> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.task_page(project_id.as_deref(), &filter, page))
+        .await
+        .map_err(|err| AppError::Internal(err.to_string()))?
 }
 
 #[tauri::command]
@@ -212,8 +267,23 @@ pub fn remove_output(state: State<'_, AppState>, project_id: String, id: String)
 }
 
 #[tauri::command]
-pub fn list_outputs(state: State<'_, AppState>, project_id: String) -> AppResult<Vec<Output>> {
-    state.db.outputs(&project_id)
+pub async fn list_outputs(
+    state: State<'_, AppState>,
+    project_id: String,
+    node_id: Option<String>,
+    limit: Option<u32>,
+) -> AppResult<Vec<Output>> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        db.output_page(
+            &project_id,
+            node_id.as_deref(),
+            i64::from(limit.unwrap_or(8)),
+            None,
+        )
+    })
+    .await
+    .map_err(|err| AppError::Internal(err.to_string()))?
 }
 
 #[tauri::command]

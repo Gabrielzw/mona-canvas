@@ -3,7 +3,6 @@ import { useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import { Bot, Check, Grid2X2 } from "lucide-react";
 import { memo, useRef, useState, type CSSProperties } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { useShallow } from "zustand/react/shallow";
 import { useMediaVisibility } from "@/hooks/useMediaVisibility";
 import { useVideoInputs } from "@/hooks/useVideoInputs";
 import { currentBatch, statusLabels, taskHint, type Output, type Task } from "@/lib/ai";
@@ -13,7 +12,7 @@ import { imageAsset, placeImages, previewOf } from "@/lib/versions";
 import { openViewer } from "@/stores/preview";
 import { aspectRatio } from "@/lib/node-factory";
 import { useCanvasStore } from "@/stores/canvas";
-import { chooseOutput, taskAction, useTasks } from "@/stores/tasks";
+import { chooseOutput, taskAction, useTasks, useNodeTasks, useHistory } from "@/stores/tasks";
 import { TaskClock } from "./TaskFeedback";
 import type { AiKind, AiNodeData } from "@/types/canvas";
 import { EmptyMedia, MediaPreview, MediaTools } from "./MediaPreview";
@@ -105,11 +104,12 @@ function VideoModeBadge({ id }: { id: string }) {
 }
 
 export const AiNode = memo(function AiNode({ id, type, data, selected }: NodeProps<Node<AiNodeData, AiKind>>) {
-  const tasks = useTasks(useShallow(s => s.tasks.filter(t => t.nodeId === id)));
+  const tasks = useNodeTasks(id);
   const task = tasks[0];
-  const history = useTasks(useShallow(s => s.outputs.filter(o => o.nodeId === id)));
-  const hover = useTasks(s => s.outputs.find(o => o.nodeId === id && o.id === s.hoverId));
-  const result = hover ?? history.find(o => o.active);
+  const history = useHistory(id);
+  const hover = useTasks(s => s.hoverId ? history.find(o => o.id === s.hoverId) : undefined);
+  const active = useTasks(s=>s.activeOutputByNodeId.get(id));
+  const result = hover ?? active;
   const [collapsed, collapse] = useState<string>();
   const group = type==="image" ? task?.batch : null;
   const slots=group?currentBatch(tasks,task):[];

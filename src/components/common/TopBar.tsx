@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
-import { ChevronDown, FolderKanban, Images, Settings, Workflow } from "lucide-react";
+import { ChevronDown, FolderKanban, Images, ListChecks, Settings, Workflow } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
 import { ThemeToggle } from "@/components/common/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
 import { SPRING_LAYOUT } from "@/lib/motion";
@@ -9,6 +10,8 @@ import { useProjectStore } from "@/stores/project";
 import { useSettingsStore } from "@/stores/settings";
 import { useUpdater } from "@/stores/updater";
 import type { AppView } from "@/types/system";
+
+const TaskCenter = lazy(()=>import("@/components/panels/TaskCenter"));
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Workflow }[] = [
   { id: "projects", label: "项目", icon: FolderKanban },
@@ -20,10 +23,13 @@ const NAV_ITEMS: { id: AppView; label: string; icon: typeof Workflow }[] = [
 export function TopBar({
   isDesktop,
   onSwitchView,
+  onOpenProject,
 }: {
   isDesktop: boolean;
   onSwitchView: (view: AppView) => void;
+  onOpenProject: (id:string)=>void;
 }) {
+  const [center,setCenter]=useState(false);
   const activeView = useSettingsStore((s) => s.activeView);
   const activeProjectName = useProjectStore((s) => s.activeProjectName);
   const saveStatus = useCanvasStore((s) => s.saveStatus);
@@ -127,6 +133,13 @@ export function TopBar({
       </nav>
 
       <div className="flex shrink-0 items-center gap-2">
+        {isDesktop && <button className="flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs hover:bg-accent"
+          onClick={()=>setCenter(true)} title="跨项目任务中心" aria-label="任务中心">
+          <ListChecks size={15}/><span className="hidden lg:inline">任务中心</span>
+        </button>}
+        {center && <Suspense fallback={<span className="text-xs">加载中…</span>}>
+          <TaskCenter close={()=>setCenter(false)} openProject={onOpenProject}/>
+        </Suspense>}
         {["available", "ready", "downloading"].includes(update) && <button
           onClick={() => useUpdater.setState({ open: true })}
           className="rounded-full bg-primary px-2.5 py-1 text-xs text-primary-foreground">

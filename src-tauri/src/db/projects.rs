@@ -46,7 +46,7 @@ pub struct NewAssetRecord<'a> {
     pub meta_json: &'a str,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetRecord {
     pub id: String,
     pub scope: String,

@@ -57,7 +57,7 @@ pub struct ImportedMedia {
     pub size_bytes: u64,
 }
 
-fn classify_extension(ext: &str) -> Option<&'static str> {
+pub(crate) fn classify_extension(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => Some("image"),
         "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" => Some("video"),

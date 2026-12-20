@@ -12,6 +12,151 @@ struct Fixture {
 }
 
 #[test]
+fn paged_tasks_isolate_projects_and_retain_the_selected_version() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let other = db.create_project("其他项目").unwrap().id;
+    let make = |project: &str| {
+        let plans = graph::plan(&f.graph(), "llm", false, &Settings::default(), &[]).unwrap();
+        db.enqueue(project, &plans, None).unwrap();
+        plans.into_iter().next().unwrap()
+    };
+    let mut first = String::new();
+    for i in 0..31 {
+        let p = make(&f.project);
+        db.finish(&db.task(&p.id).unwrap(), &p.job, "", "", None, Some("结果"))
+            .unwrap();
+        if i == 0 {
+            first = p.id;
+        }
+    }
+    db.select_output(&f.project, &first).unwrap();
+    let recent = db.output_page(&f.project, None, 8, None).unwrap();
+    assert_eq!(recent.len(), 9);
+    assert_eq!((recent[0].total, recent[0].ordinal), (31, 31));
+    assert_eq!(recent[8].id, first);
+    assert!(recent[8].active);
+    let pending = make(&other);
+    db.set_paused(&other, true).unwrap();
+    let failed = make(&f.project);
+    db.stop(&failed.id, Some("网络异常"), false).unwrap();
+    assert_eq!(db.task_page(None, "all", 0).unwrap().rows.len(), 30);
+    let page = db.task_page(Some(&f.project), "all", 1).unwrap();
+    assert_eq!((page.total, page.rows.len()), (32, 2));
+    assert_eq!(page.rows[1].id, first);
+    let active = db.task_page(None, "active", 0).unwrap();
+    assert_eq!(active.total, 1);
+    assert_eq!(active.rows[0].id, pending.id);
+    assert!(active
+        .projects
+        .iter()
+        .any(|p| p.id == other && p.paused && p.active == 1 && p.failed == 0));
+    assert_eq!(
+        db.task_page(Some(&f.project), "failed", 0).unwrap().total,
+        1
+    );
+    assert!(db.retry_selected(&other, &[failed.id.clone()]).is_err());
+    let retried = db.retry(&failed.id, false).unwrap();
+    assert_eq!(db.task_page(None, "failed", 0).unwrap().total, 0);
+    assert!(db.task(&failed.id).unwrap().superseded);
+    let canvas = db.canvas_tasks(&f.project).unwrap();
+    assert_eq!(canvas.len(), 1);
+    assert_eq!(canvas[0].id, retried);
+    db.stop(&retried, Some("失败"), false).unwrap();
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET input_json=json_set(input_json,'$.archived',1) WHERE id=?1",
+            [&retried],
+        )
+        .unwrap();
+    assert!(db.retry(&retried, false).is_err());
+    assert!(db.retry_selected(&f.project, &[retried]).is_err());
+    assert_eq!(db.task_page(None, "failed", 0).unwrap().total, 0);
+}
+
+#[test]
+fn workflow_uses_frozen_inputs_and_stops_invalidation_at_locks() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let raw = f.graph();
+    let plans = graph::plan(&raw, "llm", true, &Settings::default(), &[]).unwrap();
+    db.enqueue(&f.project, &plans, None).unwrap();
+    for p in &plans {
+        let file = f.paths.cache_dir.join(&p.id);
+        std::fs::write(&file, b"test").unwrap();
+        db.finish(
+            &db.task(&p.id).unwrap(),
+            &p.job,
+            "p",
+            file.to_str().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    let review = |doc: &str| {
+        graph::review(
+            doc,
+            &[Settings::default()],
+            &db.outputs(&f.project).unwrap(),
+            &[],
+        )
+        .unwrap()
+    };
+    assert!(review(&raw).states.values().all(|s| *s == "fresh"));
+    db.save_project_canvas(&f.project, &raw, "{}", 1, None)
+        .unwrap();
+    let previous = db.read_outputs(&f.project, true).unwrap();
+    let changed = raw.replace("写风景", "画海岸");
+    assert_eq!(review(&changed).states["video"], "waiting");
+    let image = &plans[1].id;
+    db.lock_output(&f.project, image, true).unwrap();
+    let r = review(&changed);
+    assert_eq!(r.states["image"], "locked");
+    assert_eq!(r.states["video"], "fresh");
+    assert!(db.remove_output(&f.project, image).is_err());
+    let again = graph::plan(
+        &raw,
+        "image",
+        false,
+        &Settings::default(),
+        &db.outputs(&f.project).unwrap(),
+    )
+    .unwrap();
+    assert!(db.enqueue(&f.project, &again, None).is_err());
+    let downstream = graph::plan(&raw, "video", false, &Settings::default(), &previous).unwrap();
+    assert!(db
+        .enqueue_checked(&f.project, &downstream, None, Some((&raw, &previous)))
+        .is_err());
+    assert!(db.tasks(None).unwrap().is_empty());
+    db.lock_output(&f.project, image, false).unwrap();
+    db.enqueue(&f.project, &again, None).unwrap();
+    assert!(db.lock_output(&f.project, image, true).is_err());
+    let p = &again[0];
+    db.finish(
+        &db.task(&p.id).unwrap(),
+        &p.job,
+        "p",
+        f.paths.cache_dir.join(image).to_str().unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(review(&raw).states["video"], "changed");
+    let queue = Queue::start(db.clone(), f.paths.clone(), |_| {}).unwrap();
+    queue.set_paused(&f.project, true).unwrap();
+    let revision = queue.review(&f.project).unwrap().revision;
+    db.select_output(&f.project, image).unwrap();
+    let error = queue
+        .run_group(&f.project, &["video".into()], false, Some(&revision))
+        .unwrap_err();
+    assert!(error.to_string().contains("清单已变化"));
+    assert_eq!(db.tasks(Some(&f.project)).unwrap().len(), 4);
+}
+
+#[test]
 fn busy_workspace_defers_migration_and_cannot_duplicate_a_claim() {
     use crate::{config::open_data_paths, workspace};
     let f = Fixture::new();
@@ -848,7 +993,7 @@ fn local_provider_runs_full_graph() {
     assert!(rows.iter().any(|r| r["estimate"] == 2.5 && r["count"] == 2));
     assert!(rows.iter().any(|r| r["unknown"] == 1));
     assert!(queue
-        .run_group(&f.project, &["image".into(), "video".into()], true)
+        .run_group(&f.project, &["image".into(), "video".into()], true, None)
         .is_err());
     assert_eq!(db.tasks(Some(&f.project)).unwrap().len(), 4);
     drop(queue);

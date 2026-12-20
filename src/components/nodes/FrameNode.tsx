@@ -1,9 +1,8 @@
 import type { Node, NodeProps } from "@xyflow/react";
 import { ScanLine, Workflow } from "lucide-react";
 import { memo } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { useCanvasStore } from "@/stores/canvas";
-import { runNode, taskAction, useTasks } from "@/stores/tasks";
+import { runNode, taskAction, useTasks, useHistory, useNodeTasks } from "@/stores/tasks";
 import { VersionStrip } from "./VersionStrip";
 import { TaskClock, TaskFeedback } from "./TaskFeedback";
 import type { FrameData } from "@/types/canvas";
@@ -15,8 +14,9 @@ const modes = { first: "首帧", last: "尾帧", at: "指定秒" };
 export const FrameNode = memo(function FrameNode({ id, data, selected }: NodeProps<Node<FrameData, "frame">>) {
   const state = useCanvasStore.getState;
   const connected = useCanvasStore(s => s.edges.some(e => e.target === id));
-  const history = useTasks(useShallow(s => s.outputs.filter(o => o.nodeId === id)));
-  const task = useTasks(s => s.tasks.find(t => t.nodeId === id));
+  const history = useHistory(id);
+  const task = useNodeTasks(id)[0];
+  const locked = useTasks(s=>s.activeOutputByNodeId.get(id)?.params.locked);
   const hoverId = useTasks(s => s.hoverId);
   const output = history.find(o => o.id === hoverId) ?? history.find(o => o.active);
   const running = task && !task.finishedAt;
@@ -43,7 +43,7 @@ export const FrameNode = memo(function FrameNode({ id, data, selected }: NodePro
         <button className="composer-trigger ml-auto" title="抽帧并运行下游" disabled={!connected || invalid || running}
           onClick={() => void runNode(id, true)}><Workflow size={14} /></button>
         {running ? <button className="node-primary" onClick={() => taskAction(task)}>取消抽帧</button>
-          : <button className="node-primary" disabled={!connected || invalid} onClick={() => void runNode(id)}>{output ? "重新抽帧" : "抽帧"}</button>}
+          : <button className="node-primary" disabled={locked || !connected || invalid} onClick={() => void runNode(id)}>{locked?"已锁定":output ? "重新抽帧" : "抽帧"}</button>}
       </div>
     </div>
   </NodeShell>;

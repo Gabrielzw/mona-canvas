@@ -52,6 +52,21 @@ pub(super) fn local_video(cmd: &mut Command) {
     ]);
 }
 
+pub(crate) fn check_audio(src: &Path) -> AppResult<()> {
+    let mut cmd = command()?;
+    cmd.args([
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        "mov,mp4,m4a,3gp,3g2,mj2,mp3,wav,aac",
+        "-i",
+    ])
+    .arg(src)
+    .args(["-map", "0:a:0", "-frames:a", "1", "-f", "null", "-"]);
+    execute(cmd, &CancellationToken::new(), 30, "无法读取所选音频")?;
+    Ok(())
+}
+
 fn run(
     src: &Path,
     dst: &Path,

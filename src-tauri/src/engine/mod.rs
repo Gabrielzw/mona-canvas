@@ -1,5 +1,7 @@
 mod files;
 mod graph;
+pub(crate) use graph::restored_fingerprints;
+pub use graph::Review;
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -78,7 +80,14 @@ impl Queue {
     }
 
     fn emit(&self, id: &str) {
-        if let Ok(task) = self.db.task(id) {
+        if let Ok(mut task) = self.db.task(id) {
+            if task.status == "succeeded" {
+                task.output = self
+                    .db
+                    .output_page(&task.project_id, Some(&task.node_id), i64::MAX, Some(id))
+                    .ok()
+                    .and_then(|mut rows| rows.pop());
+            }
             (self.publish)(task);
         }
     }
@@ -90,10 +99,19 @@ impl Queue {
             &[node.into()],
             downstream,
             &self.db.models()?,
-            &self.db.outputs(project)?,
+            &self.db.read_outputs(project, true)?,
             &self.db.cards()?,
         )?;
-        self.submit(project, plans, false)
+        self.submit(project, plans, None)
+    }
+
+    pub fn review(&self, project: &str) -> AppResult<Review> {
+        graph::review(
+            &self.db.get_project(project)?.canvas_json,
+            &self.db.models()?,
+            &self.db.read_outputs(project, true)?,
+            &self.db.cards()?,
+        )
     }
 
     pub fn run_group(
@@ -101,16 +119,27 @@ impl Queue {
         project: &str,
         members: &[String],
         skip_completed: bool,
+        revision: Option<&str>,
     ) -> AppResult<usize> {
-        let plans = graph::plan_sites(
-            &self.db.get_project(project)?.canvas_json,
-            members,
-            false,
-            &self.db.models()?,
-            &self.db.outputs(project)?,
-            &self.db.cards()?,
-        )?;
-        self.submit(project, plans, skip_completed)
+        let raw = self.db.get_project(project)?.canvas_json;
+        let outputs = self.db.read_outputs(project, true)?;
+        let sites = self.db.models()?;
+        let cards = self.db.cards()?;
+        let review = graph::review(&raw, &sites, &outputs, &cards)?;
+        if revision.is_some_and(|id| id != review.revision) {
+            return Err(AppError::Ai("清单已变化，请重新核对任务与费用".into()));
+        }
+        let members: Vec<_> = members
+            .iter()
+            .filter(|id| match review.states.get(*id) {
+                Some(&"locked") => false,
+                Some(&"fresh") => !skip_completed,
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        let plans = graph::plan_sites(&raw, &members, false, &sites, &outputs, &cards)?;
+        self.submit(project, plans, Some((&raw, &outputs)))
     }
 
     pub fn compare(
@@ -139,7 +168,7 @@ impl Queue {
             })
             .ok_or_else(|| AppError::Ai("请选择生成节点".into()))?;
         let sites = self.db.models()?;
-        let outputs = self.db.outputs(project)?;
+        let outputs = self.db.read_outputs(project, true)?;
         let cards = self.db.cards()?;
         let batch = uuid::Uuid::new_v4().to_string();
         let mut plans = vec![];
@@ -168,14 +197,14 @@ impl Queue {
             });
             plans.push(plan);
         }
-        self.submit(project, plans, false)
+        self.submit(project, plans, None)
     }
 
     fn submit(
         &self,
         project: &str,
         plans: Vec<graph::Plan>,
-        skip_completed: bool,
+        reviewed: Option<(&str, &[store::Output])>,
     ) -> AppResult<usize> {
         let mut checked = std::collections::HashSet::new();
         for plan in &plans {
@@ -185,8 +214,7 @@ impl Queue {
                 self.db.site(id)?.key(chat, plan.job.url(), None)?;
             }
         }
-        self.db
-            .enqueue_checked(project, &plans, None, skip_completed)?;
+        self.db.enqueue_checked(project, &plans, None, reviewed)?;
         for p in &plans {
             self.emit(&p.id);
         }
@@ -212,7 +240,7 @@ impl Queue {
     }
 
     pub fn retry_selected(&self, project: &str, ids: &[String]) -> AppResult<usize> {
-        self.submit(project, self.db.retry_selected(project, ids)?, false)
+        self.submit(project, self.db.retry_selected(project, ids)?, None)
     }
 
     pub fn set_paused(&self, project: &str, paused: bool) -> AppResult<()> {
