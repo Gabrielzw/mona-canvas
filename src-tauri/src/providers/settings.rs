@@ -1,3 +1,4 @@
+use super::catalog::Catalog;
 use crate::{
     config::{AppError, AppResult},
     db::Database,
@@ -44,6 +45,10 @@ pub struct Settings {
     pub models: Vec<String>,
     #[serde(default)]
     pub chat_models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Catalog::is_empty")]
+    pub catalog: Catalog,
+    #[serde(default, skip_serializing_if = "Catalog::is_empty")]
+    pub chat_catalog: Catalog,
     pub base_url: String,
     pub chat_url: String,
     pub llm: String,
@@ -72,6 +77,8 @@ impl Default for Settings {
             favorites: vec![],
             models: vec![],
             chat_models: vec![],
+            catalog: Catalog::default(),
+            chat_catalog: Catalog::default(),
             base_url: "https://gzydjh.top/v1".into(),
             chat_url: String::new(),
             llm: String::new(),
@@ -139,8 +146,8 @@ impl Settings {
                 return Err(AppError::Ai("请检查模型单价、画幅和时长（1–60 秒）".into()));
             }
         }
-        if self.reference_limits.values().any(|limit| *limit > 32) {
-            return Err(AppError::Ai("参考图上限应为 0–32 张".into()));
+        if self.reference_limits.values().any(|limit| *limit > 50) {
+            return Err(AppError::Ai("参考图上限应为 0–50 张".into()));
         }
         if self
             .image_limits
@@ -248,7 +255,11 @@ fn load(conn: &rusqlite::Connection, id: &str) -> AppResult<Saved> {
         )
         .optional()?;
     Ok(match raw {
-        Some(text) => serde_json::from_str(&text)?,
+        Some(text) => {
+            let mut saved: Saved = serde_json::from_str(&text)?;
+            saved.settings.hydrate_catalog();
+            saved
+        }
         None if id == "primary" => Saved::default(),
         None => return Err(AppError::Ai("服务商未配置，请重新选择".into())),
     })

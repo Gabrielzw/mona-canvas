@@ -67,7 +67,7 @@ export function ModelRules({
               className="node-field w-24 font-mono"
               type="number"
               min="0"
-              max="32"
+              max="50"
               placeholder="默认"
               value={s.referenceLimits?.[model] ?? ""}
               onChange={(e) =>
@@ -96,7 +96,7 @@ export function ModelRules({
             aria-pressed={rule.ratios == null}
             onClick={() => update({ ratios: null })}
           >
-            不限
+            跟随模型
           </button>
           <button
             className="version-action"
@@ -129,7 +129,7 @@ export function ModelRules({
             aria-pressed={rule.durations == null}
             onClick={() => update({ durations: null })}
           >
-            不限
+            跟随模型
           </button>
           <button
             className="version-action"
@@ -170,8 +170,8 @@ export function ModelRules({
           ))}
         </div>
         <p className="text-muted-foreground">
-          按服务商说明选择可用项。「不传」会隐藏对应参数。图片和文本接口至多使用 1
-          张参考图。未返回实际费用时按单价估算。
+          未手动设置时使用同步的能力和单价。「不传」会隐藏对应参数。图片和文本节点至多使用 1
+          张参考图。手动单价按每次请求估算，优先于同步价格。
         </p>
       </fieldset>
     </details>

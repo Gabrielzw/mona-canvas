@@ -2,6 +2,7 @@ import type { AiKind, MonaEdge, MonaNode } from "@/types/canvas";
 import type { ReferenceCard } from "./library";
 import type { ProviderSettings } from "./ai";
 import { isFrame } from "./ports";
+import { modelInfo, referenceLimit } from "./model-catalog";
 
 export const views = (kind: ReferenceCard["kind"]) =>
   kind === "角色" ? ["正面照", "侧面照", "全身照"] : ["主参考", "细节", "全景"];
@@ -26,9 +27,8 @@ export function cardReferences(
     }
   }
   scan(node.id, node.data.prompt);
-  const pictures = edges.filter(
-    (e) => e.target === node.id && (isFrame(e.targetHandle) || e.targetHandle === "reference"),
-  );
+  const incoming = edges.filter(e => e.target === node.id);
+  const pictures = incoming.filter(e => isFrame(e.targetHandle) || e.targetHandle === "reference");
   const frames = pictures.some((e) => isFrame(e.targetHandle));
   const refs = cards
     .filter((c) => names.has(c.name))
@@ -38,11 +38,19 @@ export function cardReferences(
       return { card, index, image: card.images[index], outfit: use?.outfit ?? card.outfit };
     });
   const model = node.data.model.trim() || settings?.[node.type!]?.trim() || "";
-  const max = node.type === "video" ? 32 : 1;
-  const limit = Math.min(max, settings?.referenceLimits?.[model] ?? max);
+  const limit = referenceLimit(settings, node.type!, model);
   const extra = new Set(refs.flatMap((r) => (r.image ? [r.image] : []))).size;
   const count = pictures.length + extra;
-  const warning = refs.some((r) => r.index !== -1 && !r.image)
+  const info = node.type === "video" && modelInfo(settings, "video", model);
+  const videos = incoming.filter(e => e.targetHandle === "referenceVideo").length;
+  const audios = incoming.filter(e => e.targetHandle === "referenceAudio").length;
+  const warning = info && info.framesOnly && (!frames && count || videos || audios)
+    ? "此模型仅支持文生视频和首尾帧，请改用首帧端口或切换模型。"
+    : info && info.multiOnly && frames ? "此模型不支持首尾帧，请改用多参考。"
+    : info && info.videos != null && videos > info.videos ? `此模型最多支持 ${info.videos} 个参考视频。`
+    : info && info.audios != null && audios > info.audios ? `此模型最多支持 ${info.audios} 个参考音频。`
+    : info && info.total != null && count + videos + audios > info.total ? `此模型合计最多支持 ${info.total} 个参考素材。`
+    : refs.some((r) => r.index !== -1 && !r.image)
     ? "卡片图片已变更，请重新选择"
     : frames && extra
       ? "首尾帧模式请将卡片设为仅文字"

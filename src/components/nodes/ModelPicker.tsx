@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Popover } from "radix-ui";
-import { Star } from "lucide-react";
+import { Search, Star } from "lucide-react";
+import { acceptsModel, availableModels, modelConstraints, modelInfo, modelMatches, modelRate, referenceLimit } from "@/lib/model-catalog";
 import { ai, type ProviderSettings } from "@/lib/ai";
 import { flushCanvasWithImports } from "@/lib/import-media";
 import { useTasks, updateSites } from "@/stores/tasks";
@@ -14,6 +15,7 @@ export function ModelPicker({ type, id, data }: Generator) {
   const [provider, setProvider] = useState(data.providerId || "primary");
   const site = sites.find((s) => s.id === provider);
   const [input, setInput] = useState(data.model);
+  const [query, setQuery] = useState("");
   const [choices, setChoices] = useState<[string, string][]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -40,16 +42,14 @@ export function ModelPicker({ type, id, data }: Generator) {
       tasks.filter((t) => t.kind === type && (t.providerId || "primary") === provider).map((t) => t.model),
     ),
   ].slice(0, 5);
-  const available = type === "llm" && site.chatUrl ? site.chatModels : site.models;
-  const models = [
-    ...new Set([...site.favorites, ...recent, site[type], ...Object.keys(site.rules), ...available]),
-  ].filter(Boolean);
+  const available = availableModels(site, type, recent);
+  const models = available.filter(id => modelMatches(id, modelInfo(site, type, id), query));
   const model = input.trim() || site[type].trim();
-  const rule = site.rules[model];
-  const limit = type === "video" ? 32 : 1;
+  const rule = modelConstraints(site, type, model);
+  const compatible = acceptsModel(site, type, model);
   function choose(s: ProviderSettings, value: string) {
     const m = value || s[type].trim();
-    const rule = s.rules[m];
+    const rule = modelConstraints(s, type, m);
     const patch = {
       providerId: s.id,
       model: value,
@@ -57,7 +57,9 @@ export function ModelPicker({ type, id, data }: Generator) {
       duration: data.duration,
       count: data.count,
     };
-    if (rule?.ratios?.length && !rule.ratios.includes(data.size)) patch.size = rule.ratios[0];
+    if (rule.ratios?.length && !rule.ratios.includes(data.size) &&
+        !(type === "image" && !rule.rule?.ratios && /^\d+[x×]\d+$/.test(data.size))) patch.size = rule.ratios[0];
+    if (rule.seconds) patch.duration = String(Math.max(rule.seconds[0], Math.min(rule.seconds[1], Number(data.duration) || 5)));
     if (rule?.durations?.length && !rule.durations.includes(Number(data.duration)))
       patch.duration = String(rule.durations[0]);
     if (type === "image") patch.count = Math.min(data.count ?? 1, s.imageLimits[m] ?? 8);
@@ -107,14 +109,14 @@ export function ModelPicker({ type, id, data }: Generator) {
   const add = (m: string) => (
     <button
       className="version-action"
-      disabled={!m || choices.length >= 8 || choices.some(([s, v]) => s === provider && v === m)}
+      disabled={!m || !acceptsModel(site, type, m) || choices.length >= 8 || choices.some(([s, v]) => s === provider && v === m)}
       onClick={() => setChoices([...choices, [provider, m]])}
     >
       ＋ 对比
     </button>
   );
   return (
-    <fieldset disabled={busy} className="w-80 space-y-2 text-xs">
+    <fieldset disabled={busy} className="w-[min(390px,calc(100vw-64px))] min-w-0 space-y-2 text-xs">
       <label className="flex items-center gap-2">
         服务商
         <select
@@ -124,6 +126,7 @@ export function ModelPicker({ type, id, data }: Generator) {
           onChange={(e) => {
             setProvider(e.target.value);
             setInput("");
+            setQuery("");
             setError("");
           }}
         >
@@ -144,31 +147,43 @@ export function ModelPicker({ type, id, data }: Generator) {
         />
         {model && star(model)}
         {add(model)}
-        <Popover.Close className="node-primary" disabled={!model} onClick={() => choose(site, input.trim())}>
+        <Popover.Close className="node-primary" disabled={!model || !compatible} onClick={() => choose(site, input.trim())}>
           选用
         </Popover.Close>
       </div>
-      <p className="break-all leading-5 text-muted-foreground">
-        {model} · 参考图 ≤ {Math.min(site.referenceLimits?.[model] ?? limit, limit)} 张
+      {!compatible ? <p className="text-warning">模型类型与当前节点不匹配</p> : model && <p className="break-all leading-5 text-muted-foreground">
+        {model} · 参考图 ≤ {referenceLimit(site, type, model)} 张
         {type !== "llm" && ` · 画幅 ${rule?.ratios == null ? "自定义" : rule.ratios.join(" / ") || "自动"}`}
         {type === "video" &&
-          ` · 时长 ${rule?.durations == null ? "1–60 秒" : rule.durations.length ? rule.durations.join(" / ") + " 秒" : "自动"}`}
-      </p>
-      <div className="max-h-36 overflow-auto border-y py-1">
-        <Popover.Close className="node-choice" onClick={() => choose(site, "")}>
+          ` · 时长 ${rule.durations == null ? (rule.seconds?.join("–") ?? "1–60") + " 秒" : rule.durations.length ? rule.durations.join(" / ") + " 秒" : "自动"}`}
+        {rule.info?.framesOnly && " · 仅文生或首尾帧"}
+        {rule.info?.multiOnly && " · 不支持首尾帧"}
+        {rule.info?.videoMultiplier && ` · 带参考视频 ×${rule.info.videoMultiplier}`}
+      </p>}
+      <label className="flex items-center gap-2 rounded-lg bg-accent px-2">
+        <Search size={13} />
+        <input aria-label="筛选模型" type="search" value={query} onChange={e => setQuery(e.target.value)}
+          placeholder="搜索名称、ID 或分辨率" className="h-8 min-w-0 flex-1 outline-none" />
+        <span className="font-mono text-muted-foreground tabular-nums">{models.length} / {available.length}</span>
+      </label>
+      <div key={query + provider} className="max-h-[min(36vh,288px)] overflow-auto border-y py-1">
+        {!query && <Popover.Close className="node-choice truncate" onClick={() => choose(site, "")}>
           跟随默认 · {site[type] || "未设置"}
-        </Popover.Close>
+        </Popover.Close>}
+        {!models.length && <p className="py-3 text-center text-muted-foreground">{query ? "未找到匹配的模型" : "可手动输入模型名，或在设置中同步模型"}</p>}
         {models.map((m) => (
           <div className="flex items-center gap-1" key={m}>
             {star(m)}
             <Popover.Close
-              className="min-w-0 flex-1 truncate rounded-lg px-1 py-2 text-left hover:bg-accent"
+              className="min-w-0 flex-1 rounded-lg px-1 py-1.5 text-left hover:bg-accent aria-pressed:bg-accent"
+              aria-pressed={model === m}
               title={m}
               onClick={() => choose(site, m)}
             >
-              {recent.includes(m) && <span className="mr-1 text-muted-foreground">最近</span>}
-              {m}
+              <span className="block truncate">{recent.includes(m) && <span className="mr-1 text-muted-foreground">最近</span>}{m}</span>
+              <span className="block truncate text-[11px] text-muted-foreground">{modelInfo(site, type, m)?.name}</span>
             </Popover.Close>
+            <span className="font-mono text-[10px] tabular-nums">{modelRate(modelInfo(site, type, m))}</span>
             {add(m)}
           </div>
         ))}

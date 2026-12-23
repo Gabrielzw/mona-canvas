@@ -1,4 +1,5 @@
 //! JIK and OpenAI-compatible protocols. No raw HTTP error bodies or signed URLs in logs.
+pub mod catalog;
 pub mod settings;
 use crate::config::{AppError, AppResult};
 use crate::media::MediaKind;
@@ -67,6 +68,7 @@ pub struct Provider {
 #[derive(Serialize)]
 pub struct Probe {
     models: Vec<String>,
+    catalog: catalog::Catalog,
     balance: Option<f64>,
 }
 
@@ -199,15 +201,12 @@ impl Provider {
             None
         };
         let list = self.json(self.get(chat, "models")).await?;
-        let mut models: Vec<_> = list["data"]
-            .as_array()
-            .ok_or_else(|| AppError::Ai("模型列表格式不正确".into()))?
-            .iter()
-            .filter_map(|m| field(m, "/id").map(str::to_owned))
-            .collect();
-        models.sort();
-        models.dedup();
-        Ok(Probe { models, balance })
+        let catalog = catalog::read(&list, self.settings.jik, chat)?;
+        Ok(Probe {
+            models: catalog.keys().cloned().collect(),
+            catalog,
+            balance,
+        })
     }
 
     pub async fn prepare_media(
@@ -488,7 +487,19 @@ impl VideoProvider for Provider {
                 body[name] = json!(url);
             }
         }
-        if let [(MediaKind::Image, url)] = r.references.as_slice() {
+        let single = match r.references.as_slice() {
+            [(MediaKind::Image, url)]
+                if !self
+                    .settings
+                    .catalog
+                    .get(&r.model)
+                    .is_some_and(|m| m.multi_only) =>
+            {
+                Some(url)
+            }
+            _ => None,
+        };
+        if let Some(url) = single {
             body["image_url"] = json!(url);
         } else {
             for (media, field) in [

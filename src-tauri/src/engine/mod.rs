@@ -469,6 +469,14 @@ impl Queue {
             &t.project_id,
             &job.settings,
             &job.model,
+            job.settings.estimate(
+                job.kind,
+                &job.model,
+                job.duration,
+                job.references
+                    .iter()
+                    .any(|(m, _)| *m == crate::media::MediaKind::Video),
+            ),
             p.charge().or_else(|| job.submitted_charge.clone()),
         ) {
             log::warn!("费用记录失败：{e}");

@@ -6,6 +6,8 @@ import { ai, type ProviderInfo, type ProviderSettings } from "@/lib/ai";
 import { isDesktopRuntime } from "@/lib/ipc";
 import { updateSites } from "@/stores/tasks";
 import { ModelRules } from "./ModelRules";
+import { ModelCatalog } from "./ModelCatalog";
+import { availableModels, referenceCap, referenceLimit, syncModels } from "@/lib/model-catalog";
 
 const field =
   "mt-1.5 h-9 w-full rounded-lg border border-border bg-background/60 px-3 font-mono text-xs text-foreground outline-none focus:border-ring";
@@ -80,6 +82,8 @@ export function ProviderCard() {
                     video: "",
                     models: [],
                     chatModels: [],
+                    catalog: {},
+                    chatCatalog: {},
                     favorites: [],
                     rules: {},
                     imageLimits: {},
@@ -97,7 +101,7 @@ export function ProviderCard() {
               key={info.settings.id}
               initial={info}
               savedInfo={async (fresh) => {
-                setSites(sites.map((item, i) => (i === index ? fresh : item)));
+                setSites(current => current.map(item => item.settings.id === fresh.settings.id ? fresh : item));
                 updateSites((await ai.providers()).map((row) => row.settings));
               }}
             />
@@ -124,7 +128,6 @@ function ProviderForm({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const { models, chatModels } = s;
   const edit = (patch: Partial<ProviderSettings>) => {
     set({ ...s, ...patch });
     setMessage("");
@@ -135,22 +138,22 @@ function ProviderForm({
     setError("");
     setMessage("");
     try {
-      if (action === "save") {
-        const info = await ai.save(s, key, chatKey);
-        await savedInfo(info);
-        setSaved(info);
-        set(info.settings);
-        setKey(null);
-        setChatKey(null);
-        setMessage("配置已保存");
-      } else {
+      let next = s;
+      let result = "配置已保存";
+      if (action !== "save") {
         const chat = action === "chat";
-        const { models, balance } = await ai.test(s, chat ? chatKey : key, chat);
-        edit(chat ? { chatModels: models } : { models });
-        setMessage(
-          `${chat ? "文本接口" : "主站"}连接成功 · ${models.length} 个模型${balance == null ? "" : ` · 可用余额 ¥${balance.toFixed(2)}`}`,
-        );
+        const probe = await ai.test(s, chat ? chatKey : key, chat);
+        next = syncModels(s, probe, chat);
+        result = `${chat ? "文本接口" : "主站"}已同步并保存 ${probe.models.length} 个模型` +
+          (probe.balance == null ? "" : ` · 可用余额 ¥${probe.balance.toFixed(2)}`);
       }
+      const info = await ai.save(next, key, chatKey);
+      setSaved(info);
+      set(info.settings);
+      setKey(null);
+      setChatKey(null);
+      await savedInfo(info);
+      setMessage(result);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -173,7 +176,8 @@ function ProviderForm({
             placeholder="https://…/v1"
             onChange={(e) => {
               update(null);
-              edit({ [url]: e.target.value, [chat ? "chatModels" : "models"]: [] });
+              edit({ [url]: e.target.value, [chat ? "chatModels" : "models"]: [],
+                [chat ? "chatCatalog" : "catalog"]: {} });
             }}
           />
         </label>
@@ -216,9 +220,10 @@ function ProviderForm({
           className="h-9 rounded-full text-xs"
           disabled={!s[url].trim() || (!secret && (!keep || secret === ""))}
           onClick={() => void submit(chat ? "chat" : "test")}
+          title="测试并拉取模型，成功后保存当前服务商配置"
         >
           <PlugZap />
-          测试并拉取模型
+          同步模型并保存
         </Button>
       </div>
     );
@@ -240,7 +245,7 @@ function ProviderForm({
               size="xs"
               variant={s.jik === (i === 0) ? "default" : "ghost"}
               className="rounded-full"
-              onClick={() => edit({ jik: i === 0 })}
+              onClick={() => { if (s.jik !== (i === 0)) edit({ jik: i === 0, catalog: {}, models: [] }); }}
             >
               {name}
             </Button>
@@ -261,6 +266,10 @@ function ProviderForm({
       </div>
       {site(false)}
       {site(true)}
+      <p aria-live="polite" className={error ? "text-destructive" : "text-muted-foreground"}>
+        {error || message || (busy ? "正在连接服务商…" : "同步成功后自动保存当前服务商配置，已有默认模型和手动规则会保留。")}
+      </p>
+      <ModelCatalog site={s} edit={edit} />
       <div className="grid gap-3 rounded-lg border bg-muted/30 p-3 sm:grid-cols-3">
         {routes.map(([kind, label, protocol]) => (
           <label key={kind} className="min-w-0">
@@ -274,7 +283,7 @@ function ProviderForm({
               onChange={(e) => edit({ [kind]: e.target.value })}
             />
             <datalist id={`models-${kind}`}>
-              {(kind === "llm" && s.chatUrl ? chatModels : models).map((id) => (
+              {availableModels(s, kind).map((id) => (
                 <option key={id} value={id} />
               ))}
             </datalist>
@@ -283,17 +292,14 @@ function ProviderForm({
               <select
                 disabled={!s[kind].trim()}
                 className="rounded-lg border bg-card px-2 py-1 text-foreground"
-                value={Math.min(
-                  kind === "video" ? 32 : 1,
-                  s.referenceLimits?.[s[kind].trim()] ?? (kind === "video" ? 32 : 1),
-                )}
+                value={referenceLimit(s, kind, s[kind].trim())}
                 onChange={(e) =>
                   edit({
                     referenceLimits: { ...s.referenceLimits, [s[kind].trim()]: Number(e.target.value) },
                   })
                 }
               >
-                {Array.from({ length: kind === "video" ? 33 : 2 }, (_, n) => (
+                {Array.from({ length: referenceCap(s, kind, s[kind].trim()) + 1 }, (_, n) => (
                   <option key={n} value={n}>
                     {n ? `${n} 张` : "不支持"}
                   </option>

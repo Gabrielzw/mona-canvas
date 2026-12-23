@@ -300,7 +300,12 @@ impl Job {
             + usize::from(self.reference.is_some())
             + usize::from(self.first.is_some())
             + usize::from(self.last.is_some());
-        let max = if self.kind == Kind::Video { 32 } else { 1 };
+        let info = self.settings.model_info(self.kind, &self.model);
+        let max = if self.kind == Kind::Video {
+            info.and_then(|m| m.images).unwrap_or(32).min(50)
+        } else {
+            info.and_then(|m| m.images).unwrap_or(1).min(1)
+        };
         let limit = self
             .settings
             .reference_limits
@@ -331,6 +336,27 @@ impl Job {
                 self.references.push((MediaKind::Image, pic));
             } else {
                 self.reference = Some(pic);
+            }
+        }
+        if let Some(info) = info.filter(|_| self.kind == Kind::Video) {
+            let invalid = |reason: &str| {
+                AppError::Ai(format!("「{}」模型 {} {}", self.title, self.model, reason))
+            };
+            if info.frames_only && !self.references.is_empty() {
+                return Err(invalid("仅支持文生视频和首尾帧，请改用首帧端口或切换模型"));
+            }
+            if info.multi_only && self.first.is_some() {
+                return Err(invalid("不支持首尾帧，请改用多参考"));
+            }
+            let count = |kind| self.references.iter().filter(|(k, _)| *k == kind).count();
+            for (limit, used, label) in [
+                (info.videos, count(MediaKind::Video), "个参考视频"),
+                (info.audios, count(MediaKind::Audio), "个参考音频"),
+                (info.total, self.references.len(), "个参考素材"),
+            ] {
+                if let Some(n) = limit.filter(|n| used > usize::from(*n)) {
+                    return Err(invalid(&format!("最多支持 {n} {label}，当前 {used} 个")));
+                }
             }
         }
         Ok(())
@@ -448,7 +474,11 @@ pub fn review(
         cards,
     )?;
     let mut children = HashMap::<_, Vec<_>>::new();
+    let mut video_targets = HashSet::new();
     for edge in &graph.edges {
+        if edge.target_handle.as_deref() == Some("referenceVideo") {
+            video_targets.insert(edge.target.as_str());
+        }
         children
             .entry(edge.source.as_str())
             .or_default()
@@ -480,7 +510,12 @@ pub fn review(
                     provider: s.name.clone(),
                     model: model.into(),
                     currency: s.currency.clone(),
-                    price: s.rules.get(model).and_then(|r| r.price),
+                    price: s.estimate(
+                        kind,
+                        model,
+                        node.string("duration").parse().unwrap_or_default(),
+                        video_targets.contains(node.id.as_str()),
+                    ),
                 },
             );
         }
@@ -666,6 +701,10 @@ impl<'a> Planner<'a> {
         if model.is_empty() {
             return Err(invalid("请填写模型名或设置默认模型"));
         }
+        let info = s.model_info(kind, model);
+        if info.is_some_and(|m| !m.kind.accepts(kind)) {
+            return Err(invalid("模型类型与节点不匹配，请重新选择模型"));
+        }
         let prompt = self.text(node, 0)?;
         if prompt.render(&|_| Ok("上游文本".into()))?.trim().is_empty() {
             return Err(invalid("请填写提示词或连接文本"));
@@ -736,6 +775,10 @@ impl<'a> Planner<'a> {
                 } else if !allowed.contains(&duration) {
                     return Err(invalid("当前模型不支持所选时长，请调整视频参数"));
                 }
+            } else if let Some((min, max)) = info.and_then(|m| m.seconds) {
+                if !(min..=max).contains(&duration) {
+                    return Err(invalid(&format!("当前模型支持 {min}–{max} 秒，请调整时长")));
+                }
             }
         }
         if kind != Kind::Llm && first.is_none() {
@@ -745,6 +788,11 @@ impl<'a> Planner<'a> {
                 } else if !allowed.iter().any(|s| s == size) {
                     return Err(invalid("当前模型不支持所选画幅，请调整比例"));
                 }
+            } else if !size.is_empty()
+                && (kind == Kind::Video || size.contains(':'))
+                && info.is_some_and(|m| !m.ratios.is_empty() && !m.ratios.iter().any(|r| r == size))
+            {
+                return Err(invalid("当前模型不支持所选画幅，请调整比例"));
             }
         }
         if rule.is_some_and(|r| r.no_temperature) {
@@ -887,6 +935,8 @@ pub fn plan_sites(
             let mut job = planner.job(node, node.kind().unwrap(), settings, cards)?;
             job.settings.models.clear();
             job.settings.chat_models.clear();
+            job.settings.catalog.retain(|id, _| id == &job.model);
+            job.settings.chat_catalog.retain(|id, _| id == &job.model);
             job.settings.favorites.clear();
             job.settings.rules.retain(|id, _| id == &job.model);
             let count = if node.ty == "image" && !node.data["count"].is_null() {

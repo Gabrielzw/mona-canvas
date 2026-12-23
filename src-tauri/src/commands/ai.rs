@@ -152,6 +152,13 @@ pub async fn assist_prompt(
     if model.is_empty() {
         return Err(AppError::Ai("请在设置中填写默认聊天模型".into()));
     }
+    if saved
+        .settings
+        .model_info(Kind::Llm, &model)
+        .is_some_and(|m| !m.kind.accepts(Kind::Llm))
+    {
+        return Err(AppError::Ai("请为提示词助手配置文本模型".into()));
+    }
     let key = saved.key(true, saved.settings.url(true), None)?;
     if asset_id.is_some() && saved.settings.reference_limits.get(&model) == Some(&0) {
         return Err(AppError::Ai("默认聊天模型不支持参考图".into()));
@@ -188,6 +195,7 @@ pub async fn assist_prompt(
                 &project_id,
                 &saved.settings,
                 &request.model,
+                saved.settings.estimate(Kind::Llm, &request.model, 0, false),
                 provider.charge(),
             ) {
                 log::warn!("费用记录失败：{e}");

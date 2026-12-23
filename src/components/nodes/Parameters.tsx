@@ -7,6 +7,7 @@ import type { AiKind, AiNodeData } from "@/types/canvas";
 
 import { ratios } from "../panels/ModelRules";
 import { ModelPicker } from "./ModelPicker";
+import { modelConstraints } from "@/lib/model-catalog";
 export type Generator = { id: string; type: AiKind; data: AiNodeData };
 
 export function Picker({ title, label, children }: { title: string; label: ReactNode; children: ReactNode }) {
@@ -36,9 +37,8 @@ export function Parameters({ id, type, data, frames, mode }: Generator & { frame
   useDefaultModel(type);
   const site = useTasks((s) => s.sites.find((v) => v.id === (data.providerId || "primary")));
   const model = data.model.trim() || site?.[type].trim() || "";
-  const rule = site?.rules[model];
-  const sizes = rule?.ratios ?? ratios;
-  const durations = rule?.durations;
+  const { rule, ratios: presets, durations, seconds } = modelConstraints(site, type, model);
+  const sizes = presets ?? ratios;
   const field = (key: "temperature" | "duration" | "size" | "model") => ({
     value: data[key],
     onFocus: () => state().beginNodeEdit(id),
@@ -58,7 +58,7 @@ export function Parameters({ id, type, data, frames, mode }: Generator & { frame
         : `温度 ${data.temperature}`
       : [dimension, video && durations?.length !== 0 && `${data.duration}S`].filter(Boolean).join(" · ");
   const key = video ? "duration" : "temperature";
-  const range = video ? { min: 1, max: 60, step: 1 } : { min: 0, max: 2, step: 0.1 };
+  const range = video ? { min: seconds?.[0] ?? 1, max: seconds?.[1] ?? 60, step: 1 } : { min: 0, max: 2, step: 0.1 };
   return (
     <>
       <Picker title="模型" label={`${site?.name ?? "服务商"} · ${model || "选择模型"}`}>
@@ -90,7 +90,7 @@ export function Parameters({ id, type, data, frames, mode }: Generator & { frame
             )}
             {(type === "llm" || (video && !durations)) && (
               <label className="block">
-                {video ? "时长（秒）" : "温度"}
+                {video ? `时长（${range.min}–${range.max} 秒）` : "温度"}
                 <span className="mt-2 flex items-center gap-3">
                   <input
                     aria-label={video ? "调节时长" : "调节温度"}
@@ -117,13 +117,13 @@ export function Parameters({ id, type, data, frames, mode }: Generator & { frame
               ) : (
                 <>
                   <div>比例</div>
-                  <div className="node-segments">
+                  <div className="node-segments flex-wrap">
                     {sizes.map((r) => {
                       const [w, h] = r.split(":").map(Number);
                       return (
                         <button
                           key={r}
-                          className="flex h-14 flex-col items-center justify-center gap-1.5 font-mono"
+                          className="flex h-14 min-w-10 flex-col items-center justify-center gap-1.5 font-mono"
                           aria-pressed={r === data.size}
                           onClick={() => change("size", r)}
                         >
@@ -136,7 +136,7 @@ export function Parameters({ id, type, data, frames, mode }: Generator & { frame
                       );
                     })}
                   </div>
-                  {!rule?.ratios && (
+                  {!rule?.ratios && (!video || !presets) && (
                     <input
                       aria-label="比例或尺寸"
                       {...field("size")}

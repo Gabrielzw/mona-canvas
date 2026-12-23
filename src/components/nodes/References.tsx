@@ -52,7 +52,7 @@ function ReferencePicker({ id, port }: { id: string; port: PortDef }) {
 
 export function VideoReferences({ id, slots, refs }: { id: string; slots: PortDef[]; refs: VideoReference[] }) {
   return <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-    <Popover.Root>
+    {!!slots.length && <Popover.Root>
       <Popover.Trigger className="reference-slot w-11 justify-center" title="从画布选择参考素材"><Scan size={16} /></Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className="node-popover nowheel w-60">
@@ -62,7 +62,7 @@ export function VideoReferences({ id, slots, refs }: { id: string; slots: PortDe
           </div>)}
         </Popover.Content>
       </Popover.Portal>
-    </Popover.Root>
+    </Popover.Root>}
     {refs.map(item => <button key={item.edge.id} className="group/ref relative grid size-11 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-lg bg-accent"
       title={`断开${item.label} · ${item.name}`} onClick={() => useCanvasStore.getState().disconnect(item.edge.id)}>
       <ReferenceThumb item={item} />
@@ -71,14 +71,14 @@ export function VideoReferences({ id, slots, refs }: { id: string; slots: PortDe
       <span className="absolute right-0 bottom-0 rounded-full bg-media p-0.5 text-media-foreground"><Link2 size={10} /></span>
       <span className="absolute inset-0 hidden place-items-center bg-media/60 text-media-foreground group-hover/ref:grid group-focus-visible/ref:grid"><X size={16} /></span>
     </button>)}
-    <Popover.Root>
+    {!!slots.length && <Popover.Root>
       <Popover.Trigger className="reference-slot w-11 justify-center" title="上传参考素材"><Plus size={16} /></Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className="node-popover nowheel w-48">
           {slots.map(port => <UploadReference key={port.id} id={id} port={port} multi />)}
         </Popover.Content>
       </Popover.Portal>
-    </Popover.Root>
+    </Popover.Root>}
   </div>;
 }
 

@@ -21,6 +21,7 @@ import { VersionStrip } from "./VersionStrip";
 import { OpenSettings, TaskFeedback } from "./TaskFeedback";
 import { currentBatch } from "@/lib/ai";
 import { cardReferences } from "@/lib/cards";
+import { modelInfo, referenceLimit as imageReferenceLimit } from "@/lib/model-catalog";
 import { CardMentions } from "./CardMentions";
 
 // Keep controls at screen scale, even when the canvas is zoomed out.
@@ -48,18 +49,22 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
   const setup = useTasks(s => s.setupNodeId === id);
   const count = type === "image" ? data.count ?? 1 : 1;
   const model = data.model.trim() || defaults?.[type].trim() || "";
-  const referenceLimit = defaults?.referenceLimits?.[model] ?? (type==="video"?32:1);
+  const referenceLimit = imageReferenceLimit(defaults, type, model);
+  const info = modelInfo(defaults, type, model);
   const limitCount = defaults?.imageLimits[model] ?? 8;
   const [font, setFont] = useState(100);
   const [full, setFull] = useState(false);
   const [manual, setManual] = useState<VideoMode>("文生视频");
   const connected = savedMode !== "文生视频";
   useLayoutEffect(() => { setManual("文生视频"); }, [connected, incoming.length]);
-  const current = preview || connected ? mode : manual==="首尾帧" && !referenceLimit ? "文生视频" : manual;
+  const supportsMode = (m: VideoMode) => m === "首尾帧" ? !!referenceLimit && !info?.multiOnly
+    : m !== "多参考" || !info?.framesOnly;
+  const current = preview || connected ? mode : supportsMode(manual) ? manual : "文生视频";
   const frames = type === "video" && current === "首尾帧";
   const multi = type === "video" && current === "多参考";
   const slots = NODE_PORTS[type].filter(p => {
     if(p.type==="image" && (!referenceLimit || (p.id==="last" && referenceLimit<2)))return false;
+    if (!frames && (info?.framesOnly || (p.type === "audio" && info?.audios === 0) || (p.type === "video" && info?.videos === 0))) return false;
     return frames ? isFrame(p.id) : isReference(p.id);
   });
   const video = type === "video";
@@ -71,7 +76,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
     [video, data.prompt, data.promptBindings, refs]);
   const broken = matches.find(m => m.broken);
   const nodes = useCanvasStore(s => s.nodes);
-  const strip = video && !frames && <VideoReferences id={id} slots={slots}
+  const strip = video && !frames && (slots.length > 0 || refs.length > 0) && <VideoReferences id={id} slots={slots}
     refs={preview ? videoReferences(inputs, nodes, outputs) : refs} />;
   const cards = useTasks(s => s.cards);
   const mentions = cardReferences(node, nodes, useCanvasStore(s => s.edges), cards, defaults);
@@ -211,7 +216,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
       </div>}
       <div className="composer-actions mt-2 flex flex-wrap items-center gap-1">
         <Parameters {...generator} frames={frames} mode={video && <Picker title="生成模式" label={current}>
-          {videoModes.filter(m=>m!=="首尾帧"||referenceLimit||frames).map(m => <Popover.Close key={m} className="node-choice" disabled={connected && current !== m} onClick={() => setManual(m)}>{m}</Popover.Close>)}
+          {videoModes.filter(m => m === current || supportsMode(m)).map(m => <Popover.Close key={m} className="node-choice" disabled={connected && current !== m} onClick={() => setManual(m)}>{m}</Popover.Close>)}
           {connected && <p className="px-2 text-xs text-muted-foreground">断开参考素材或首尾帧连线后可切换模式</p>}
         </Picker>} />
         {type === "image" && <ImageSkills id={id} />}

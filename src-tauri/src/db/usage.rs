@@ -24,9 +24,9 @@ impl Database {
         project: &str,
         settings: &Settings,
         model: &str,
+        estimate: Option<f64>,
         charge: Option<(f64, String)>,
     ) -> AppResult<()> {
-        let estimate = settings.rules.get(model).and_then(|rule| rule.price);
         let (actual, currency) = match charge {
             Some((n, c)) => (Some(n), c),
             None => (None, settings.currency.clone()),

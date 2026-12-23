@@ -518,6 +518,30 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn synced_catalog_checks_node_kind_duration_and_media_before_queueing() {
+    let mut settings = Settings::default();
+    settings.catalog = crate::providers::catalog::read(&json!({"data":[
+        {"id":"image-nb3-1K","type":"image"},
+        {"id":"video-kling-4.5-480p","type":"video","input_limits":{"images":2,"videos":0,"audios":0}},
+        {"id":"seedance-2.5-720","type":"video","input_limits":{"images":30,"videos":10,"audios":0}}
+    ]}), true, false).unwrap();
+    let plan = |model: &str, seconds: u32, port: &str| {
+        let doc = json!({"nodes":[
+            {"id":"a","type":if port=="referenceAudio" {"audioInput"} else {"imageInput"},"data":{"assetId":"a"}},
+            {"id":"b","type":"video","data":{"model":model,"duration":seconds.to_string(),"prompt":"镜头","size":"16:9"}}
+        ],"edges":[{"source":"a","target":"b","targetHandle":port}]});
+        graph::plan(&doc.to_string(), "b", false, &settings, &[])
+    };
+    assert!(plan("image-nb3-1K", 5, "reference").is_err());
+    assert!(plan("video-kling-4.5-480p", 5, "reference").is_err());
+    assert!(plan("video-kling-4.5-480p", 5, "first").is_ok());
+    assert!(plan("seedance-2.5-720", 31, "reference").is_err());
+    assert!(plan("seedance-2.5-720", 30, "referenceAudio").is_err());
+    let jobs = plan("seedance-2.5-720", 30, "reference").unwrap();
+    assert_eq!(jobs[0].job.settings.catalog.len(), 1);
+}
+
+#[test]
 fn video_bindings_follow_typed_sources_and_fail_closed_on_disconnect() {
     let mut canvas = json!({"nodes":[
         {"id":"a","type":"imageInput","data":{"assetId":"one"}},

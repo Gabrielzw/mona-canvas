@@ -7,12 +7,35 @@ export interface ModelRule {
   durations?: number[] | null;
   noTemperature?: boolean;
 }
+export interface ModelInfo {
+  kind: AiKind | "audio" | "other" | "unknown";
+  name: string;
+  ratios: string[];
+  seconds?: [number, number] | null;
+  images?: number | null;
+  videos?: number | null;
+  audios?: number | null;
+  total?: number | null;
+  framesOnly?: boolean;
+  multiOnly?: boolean;
+  rate?: number | null;
+  perSecond?: boolean;
+  videoMultiplier?: number | null;
+}
+export type ModelCatalog = Record<string, ModelInfo>;
+export interface ModelProbe {
+  models: string[];
+  catalog: ModelCatalog;
+  balance: number | null;
+}
 export interface ProviderSettings {
   id: string;
   name: string;
   currency: string;
   models: string[];
   chatModels: string[];
+  catalog?: ModelCatalog;
+  chatCatalog?: ModelCatalog;
   favorites: string[];
   rules: Record<string,ModelRule>;
   baseUrl: string;
@@ -115,7 +138,7 @@ export const ai = {
   save: (settings: ProviderSettings, key: string | null, chatKey: string | null) =>
     invoke<ProviderInfo>("save_provider", { settings, key, chatKey }),
   test: (settings: ProviderSettings, key: string | null, chat: boolean) =>
-    invoke<{ models: string[]; balance: number | null }>("test_provider", { settings, key, chat }),
+    invoke<ModelProbe>("test_provider", { settings, key, chat }),
   tasks: (projectId: string, batchId?: string) => invoke<Task[]>("list_tasks", { projectId, batchId }),
   outputs: (projectId: string, nodeId?: string, limit?: number) => invoke<Output[]>("list_outputs", { projectId, nodeId, limit }),
   run: (projectId: string, nodeId: string, downstream: boolean) =>
