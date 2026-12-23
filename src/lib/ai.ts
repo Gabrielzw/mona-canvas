@@ -46,9 +46,14 @@ export interface ProviderSettings {
   referenceLimits?: Record<string,number>;
   video: string;
   audio: string;
+  r2Endpoint: string;
+  r2Bucket: string;
+  r2Region: string;
+  r2UrlTtlMinutes: number;
   concurrency: number;
   adapter: string;
   protocolProfile?: string | null;
+  aihuwLine?: "auto" | "mcmb" | "qqjy" | "xgxg" | "sjnw" | "zrst" | "ayou" | "xisi" | "daa";
   jik: boolean;
   videoPath: string;
   pollPath: string;
@@ -61,6 +66,7 @@ export interface ProviderInfo {
   settings: ProviderSettings;
   hasKey: boolean;
   hasChatKey: boolean;
+  hasR2Credentials: boolean;
 }
 
 export const statusLabels = {
@@ -138,8 +144,9 @@ export const ai = {
   group: (projectId: string, members: string[], skipCompleted: boolean, revision: string) =>
     invoke<number>("run_group",{projectId,members,skipCompleted,revision}),
   settings: () => invoke<ProviderInfo>("get_provider"),
-  save: (settings: ProviderSettings, key: string | null, chatKey: string | null) =>
-    invoke<ProviderInfo>("save_provider", { settings, key, chatKey }),
+  save: (settings: ProviderSettings, key: string | null, chatKey: string | null,
+    r2AccessKeyId: string | null = null, r2SecretAccessKey: string | null = null) =>
+    invoke<ProviderInfo>("save_provider", { settings, key, chatKey, r2AccessKeyId, r2SecretAccessKey }),
   test: (settings: ProviderSettings, key: string | null, chat: boolean) =>
     invoke<ModelProbe>("test_provider", { settings, key, chat }),
   tasks: (projectId: string, batchId?: string) => invoke<Task[]>("list_tasks", { projectId, batchId }),

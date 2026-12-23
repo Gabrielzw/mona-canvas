@@ -60,8 +60,16 @@ pub fn save_provider(
     settings: Settings,
     key: Option<String>,
     chat_key: Option<String>,
+    r2_access_key_id: Option<String>,
+    r2_secret_access_key: Option<String>,
 ) -> AppResult<PublicSettings> {
-    state.db.save_provider(settings, key, chat_key)
+    state.db.save_provider_with_r2(
+        settings,
+        key,
+        chat_key,
+        r2_access_key_id,
+        r2_secret_access_key,
+    )
 }
 
 #[tauri::command]
@@ -178,6 +186,7 @@ pub async fn assist_prompt(
         None
     };
     let request = Request {
+        request_id: None,
         model,
         prompt,
         reference,

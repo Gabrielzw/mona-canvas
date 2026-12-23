@@ -391,8 +391,15 @@ impl Queue {
         }
         let saved = self.db.site(&job.settings.id)?;
         let key = saved.key(job.kind == Kind::Llm, job.url(), None)?;
-        let provider = Provider::new(job.settings.clone(), key)?;
-        self.process(t, job, &provider).await
+        let r2_credentials = if job.kind == Kind::Video && job.settings.adapter == "aihuw" {
+            saved.r2_credentials()?
+        } else {
+            None
+        };
+        let provider = Provider::new_with_r2(job.settings.clone(), key, r2_credentials)?;
+        let result = self.process(t, job, &provider).await;
+        provider.cleanup_uploads().await;
+        result
     }
 
     async fn process(&self, t: &Task, job: &Job, p: &Provider) -> AppResult<()> {
@@ -416,6 +423,7 @@ impl Queue {
                 references.push((*media, p.prepare_media(&path, job.kind, *media).await?));
             }
             let input = Request {
+                request_id: Some(t.id.clone()),
                 model: job.model.clone(),
                 prompt: prompt.clone(),
                 temperature: job.temperature,

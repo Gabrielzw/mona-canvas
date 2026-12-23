@@ -1,0 +1,2902 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mona Canvas — 设置与环境诊断（UI 重设计预览）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+  /* =========================================================
+     Mona Canvas Monochrome Design System (aligned with theme.css & demo.html)
+     ========================================================= */
+  :root {
+    --font-display: "Plus Jakarta Sans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --font-sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --duration-fast: 150ms;
+    --duration-mid: 240ms;
+
+    /* Concentric radius scale */
+    --radius-shell: 24px;   /* rounded-3xl */
+    --radius-card: 16px;    /* rounded-2xl */
+    --radius-inner: 10px;   /* rounded-lg */
+    --radius-pill: 9999px;  /* rounded-full */
+
+    /* Light Mode */
+    --background: #f6f6f7;
+    --surface-rail: #fafafa;
+    --card: #ffffff;
+    --card-subtle: #f3f3f5;
+    --card-hover: #ededf0;
+    --input-bg: #ffffff;
+    --glass-bg: rgba(252, 252, 253, 0.82);
+    --glass-border: rgba(23, 23, 23, 0.1);
+    --foreground: #141416;
+    --foreground-soft: #36363a;
+    --muted-foreground: #68686f;
+    --subtle-foreground: #8c8c94;
+    --border: rgba(23, 23, 23, 0.08);
+    --border-strong: rgba(23, 23, 23, 0.15);
+    --border-active: rgba(23, 23, 23, 0.45);
+    --primary: #171717;
+    --primary-hover: #2c2c2f;
+    --primary-foreground: #fafafa;
+    --accent: rgba(23, 23, 23, 0.055);
+    --accent-strong: rgba(23, 23, 23, 0.095);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 8px 24px -16px rgba(0, 0, 0, 0.08);
+    --shadow-float: 0 12px 36px -12px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(23, 23, 23, 0.06);
+    --shadow-segmented: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 1px rgba(0, 0, 0, 0.04);
+
+    /* Restrained semantic & port micro-colors */
+    --success: #15803d;
+    --success-bg: rgba(22, 163, 74, 0.1);
+    --warning: #b45309;
+    --warning-bg: rgba(217, 119, 6, 0.12);
+    --danger: #dc2626;
+    --danger-bg: rgba(220, 38, 38, 0.1);
+
+    --port-text: #52525b;
+    --port-text-bg: rgba(113, 113, 122, 0.12);
+    --port-image: #0284c7;
+    --port-image-bg: rgba(2, 132, 199, 0.1);
+    --port-video: #7c3aed;
+    --port-video-bg: rgba(124, 58, 237, 0.1);
+    --port-audio: #d97706;
+    --port-audio-bg: rgba(217, 119, 6, 0.11);
+  }
+
+  html.dark {
+    --background: #0f0f10;
+    --surface-rail: #141416;
+    --card: #18181b;
+    --card-subtle: #121214;
+    --card-hover: #212125;
+    --input-bg: #111113;
+    --glass-bg: rgba(22, 22, 25, 0.8);
+    --glass-border: rgba(255, 255, 255, 0.09);
+    --foreground: #f4f4f5;
+    --foreground-soft: #d4d4d8;
+    --muted-foreground: #94949c;
+    --subtle-foreground: #686871;
+    --border: rgba(255, 255, 255, 0.065);
+    --border-strong: rgba(255, 255, 255, 0.125);
+    --border-active: rgba(255, 255, 255, 0.42);
+    --primary: #f4f4f5;
+    --primary-hover: #e2e2e5;
+    --primary-foreground: #121214;
+    --accent: rgba(255, 255, 255, 0.055);
+    --accent-strong: rgba(255, 255, 255, 0.1);
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 14px 34px -22px rgba(0, 0, 0, 0.85);
+    --shadow-float: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 20px 44px -16px rgba(0, 0, 0, 0.8);
+    --shadow-segmented: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.07);
+
+    --success: #34d399;
+    --success-bg: rgba(52, 211, 153, 0.12);
+    --warning: #fbbf24;
+    --warning-bg: rgba(251, 191, 36, 0.12);
+    --danger: #f87171;
+    --danger-bg: rgba(248, 113, 113, 0.12);
+
+    --port-text: #a1a1aa;
+    --port-text-bg: rgba(161, 161, 170, 0.12);
+    --port-image: #38bdf8;
+    --port-image-bg: rgba(56, 189, 248, 0.12);
+    --port-video: #a78bfa;
+    --port-video-bg: rgba(167, 139, 250, 0.13);
+    --port-audio: #fbbf24;
+    --port-audio-bg: rgba(251, 191, 36, 0.12);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color var(--duration-mid) var(--ease-out), color var(--duration-mid) var(--ease-out);
+  }
+
+  button, input, textarea, select {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  button {
+    border: none;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 1.5px solid var(--border-active);
+    outline-offset: 2px;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .display {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Subtle scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted-foreground); }
+
+  /* Frosted glass strictly for fixed chrome / toast / sticky floating bar */
+  .surface-glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-float);
+  }
+
+  /* =========================================================
+     App Window Layout
+     ========================================================= */
+  .app {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+
+  /* Fixed Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0 22px;
+    border-bottom: 1px solid var(--border);
+    background: var(--glass-bg);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    display: grid;
+    place-items: center;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .topbar-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .topbar-brand {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--foreground);
+    white-space: nowrap;
+  }
+
+  .topbar-sep {
+    color: var(--subtle-foreground);
+    font-size: 12px;
+  }
+
+  .topbar-crumb {
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .keyring-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--success-bg);
+    color: var(--success);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-pill);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted-foreground);
+    border: 1px solid var(--border);
+    background: var(--card);
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+  }
+  .icon-btn:hover {
+    color: var(--foreground);
+    border-color: var(--border-strong);
+    background: var(--card-hover);
+  }
+
+  /* Pill buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 13px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), transform 120ms var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  }
+  .btn:active:not(:disabled) { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+  .btn-primary {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+  }
+
+  .btn-outline {
+    background: var(--card);
+    color: var(--foreground-soft);
+    border: 1px solid var(--border-strong);
+  }
+  .btn-outline:hover:not(:disabled) {
+    background: var(--card-hover);
+    color: var(--foreground);
+    border-color: var(--border-active);
+  }
+
+  .btn-ghost {
+    color: var(--muted-foreground);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    color: var(--foreground);
+    background: var(--accent);
+  }
+
+  .btn-sm {
+    height: 28px;
+    padding: 0 11px;
+    font-size: 11.5px;
+  }
+
+  .btn-lg {
+    height: 36px;
+    padding: 0 16px;
+    font-size: 12.5px;
+  }
+
+  /* Main Split Shell: Left Rail + Content */
+  .workspace {
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 28px;
+    width: 100%;
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 28px 24px 104px;
+    flex: 1;
+  }
+
+  /* Left Navigation Rail */
+  .rail {
+    position: sticky;
+    top: 82px;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .rail-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .rail-label {
+    padding: 0 12px 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--subtle-foreground);
+  }
+
+  .rail-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-inner);
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-align: left;
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+  }
+  .rail-item:hover {
+    color: var(--foreground);
+    background: var(--accent);
+  }
+  .rail-item.active {
+    color: var(--foreground);
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--border-strong), 0 4px 12px -8px rgba(0, 0, 0, 0.45);
+  }
+  .rail-item svg { flex-shrink: 0; opacity: 0.85; }
+  .rail-item.active svg { opacity: 1; }
+  .rail-item-badge {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-strong);
+    color: var(--muted-foreground);
+  }
+
+  .rail-summary {
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border);
+    background: var(--card);
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .rail-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    gap: 8px;
+  }
+  .rail-summary-row span:first-child { color: var(--muted-foreground); }
+  .rail-summary-row .mono { color: var(--foreground-soft); font-size: 11px; }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot-success { background: var(--success); }
+  .dot-warning { background: var(--warning); }
+  .dot-muted { background: var(--subtle-foreground); }
+  .dot-text { background: var(--port-text); }
+  .dot-image { background: var(--port-image); }
+  .dot-video { background: var(--port-video); }
+  .dot-audio { background: var(--port-audio); }
+
+  /* Content Column */
+  .content {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .page-pane {
+    display: none;
+    flex-direction: column;
+    gap: 18px;
+    animation: fade-slide 220ms var(--ease-out);
+  }
+  .page-pane.active { display: flex; }
+
+  @keyframes fade-slide {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .section-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 2px;
+  }
+  .section-head h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .section-head p {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+
+  /* =========================================================
+     Cards (rounded-2xl, crisp depth without noisy nested borders)
+     ========================================================= */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  .card-shell {
+    border-radius: var(--radius-shell);
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+
+  /* Slim Software Update Strip (replaces bloated 145px card!) */
+  .update-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 16px;
+    flex-wrap: wrap;
+  }
+
+  .update-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .update-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--accent);
+    border: 1px solid var(--border);
+    display: grid;
+    place-items: center;
+    color: var(--foreground-soft);
+    flex-shrink: 0;
+  }
+
+  .update-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .update-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--foreground);
+  }
+  .version-pill {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-strong);
+    color: var(--foreground-soft);
+    border: 1px solid var(--border);
+  }
+  .update-status {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 1px;
+  }
+
+  .update-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* Smooth Toggle Switch */
+  .toggle-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    user-select: none;
+  }
+  .toggle-wrap:hover { color: var(--foreground-soft); }
+
+  .toggle {
+    position: relative;
+    width: 34px;
+    height: 19px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-strong);
+    border: 1px solid var(--border-strong);
+    transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+    flex-shrink: 0;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--muted-foreground);
+    transition: transform 180ms var(--ease-out), background var(--duration-fast) var(--ease-out);
+  }
+  input[type="checkbox"].toggle-input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+  input[type="checkbox"].toggle-input:checked + .toggle {
+    background: var(--primary);
+    border-color: var(--primary);
+  }
+  input[type="checkbox"].toggle-input:checked + .toggle::after {
+    transform: translateX(15px);
+    background: var(--primary-foreground);
+  }
+  input[type="checkbox"].toggle-input:focus-visible + .toggle {
+    outline: 1.5px solid var(--border-active);
+    outline-offset: 2px;
+  }
+
+  /* =========================================================
+     Provider Workspace
+     ========================================================= */
+  .provider-tabs-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card-subtle);
+    flex-wrap: wrap;
+  }
+
+  .provider-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .provider-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    border: 1px solid transparent;
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+  }
+  .provider-tab:hover {
+    color: var(--foreground);
+    background: var(--accent);
+  }
+  .provider-tab.active {
+    background: var(--card);
+    color: var(--foreground);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-segmented);
+  }
+  .provider-tab .default-tag {
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-strong);
+    color: var(--muted-foreground);
+  }
+
+  .add-provider-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--radius-pill);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    border: 1px dashed var(--border-strong);
+    transition: all var(--duration-fast) var(--ease-out);
+  }
+  .add-provider-btn:hover {
+    color: var(--foreground);
+    border-color: var(--border-active);
+    background: var(--accent);
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--muted-foreground);
+  }
+  .status-pill.dirty {
+    background: var(--warning-bg);
+    color: var(--warning);
+  }
+  .status-pill.synced {
+    background: var(--success-bg);
+    color: var(--success);
+  }
+
+  /* Inner section blocks inside main shell */
+  .card-section {
+    padding: 20px 22px;
+    border-bottom: 1px solid var(--border);
+  }
+  .card-section:last-child { border-bottom: none; }
+
+  .meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+
+  .editable-name-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .name-input {
+    height: 34px;
+    width: 148px;
+    padding: 0 11px;
+    border-radius: var(--radius-inner);
+    border: 1px solid var(--border-strong);
+    background: var(--input-bg);
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--foreground);
+    transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+  }
+  .name-input:hover { border-color: var(--border-active); }
+  .name-input:focus { border-color: var(--primary); outline: none; }
+
+  /* Segmented Control (Protocol Adapter) */
+  .segmented {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--card-subtle);
+    border: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  .seg-btn {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+  }
+  .seg-btn:hover { color: var(--foreground-soft); }
+  .seg-btn.active {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    box-shadow: var(--shadow-segmented);
+  }
+
+  /* Numeric Stepper (replaces ugly native select) */
+  .stepper-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    border-radius: var(--radius-pill);
+    background: var(--card-subtle);
+    border: 1px solid var(--border-strong);
+    padding: 2px;
+    gap: 2px;
+  }
+  .stepper button {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    transition: background var(--duration-fast), color var(--duration-fast);
+  }
+  .stepper button:hover:not(:disabled) {
+    background: var(--card-hover);
+    color: var(--foreground);
+  }
+  .stepper button:disabled { opacity: 0.35; cursor: not-allowed; }
+  .stepper-val {
+    min-width: 28px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--foreground);
+    padding: 0 4px;
+  }
+
+  /* Endpoint Inset Surface */
+  .endpoint-panel {
+    border-radius: var(--radius-card);
+    background: var(--card-subtle);
+    border: 1px solid var(--border);
+    padding: 15px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .endpoint-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: end;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--foreground-soft);
+  }
+
+  .field-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+
+  .input-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .input {
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-inner);
+    border: 1px solid var(--border-strong);
+    background: var(--input-bg);
+    color: var(--foreground);
+    font-size: 12.5px;
+    transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+  }
+  .input::placeholder { color: var(--subtle-foreground); }
+  .input:hover:not(:disabled) { border-color: var(--border-active); }
+  .input:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--accent-strong);
+  }
+  .input:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .input.has-actions { padding-right: 92px; }
+
+  .input-actions {
+    position: absolute;
+    right: 6px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .infield-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: var(--radius-pill);
+    background: var(--success-bg);
+    color: var(--success);
+    font-size: 10px;
+    font-weight: 500;
+    pointer-events: none;
+  }
+  .infield-chip.removed {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  .infield-icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--muted-foreground);
+    transition: background var(--duration-fast), color var(--duration-fast);
+  }
+  .infield-icon-btn:hover {
+    background: var(--accent-strong);
+    color: var(--foreground);
+  }
+  .infield-icon-btn.danger:hover {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  /* Secondary Collapsible Endpoint Row */
+  .secondary-endpoint {
+    margin-top: 10px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border);
+    background: transparent;
+    transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+  }
+  .secondary-endpoint.open {
+    background: var(--card-subtle);
+    border-color: var(--border-strong);
+  }
+
+  .secondary-endpoint-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 16px;
+    flex-wrap: wrap;
+  }
+  .secondary-endpoint-info {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .secondary-endpoint-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--foreground-soft);
+  }
+  .hint-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    font-size: 10.5px;
+    background: var(--warning-bg);
+    color: var(--warning);
+  }
+  .hint-pill.neutral {
+    background: var(--accent);
+    color: var(--muted-foreground);
+  }
+
+  .secondary-endpoint-body {
+    display: none;
+    padding: 0 16px 15px;
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+  }
+  .secondary-endpoint.open .secondary-endpoint-body {
+    display: block;
+    animation: fade-slide 180ms var(--ease-out);
+  }
+
+  /* Custom Protocol Dropzone (replaces ugly native file input) */
+  .dropzone-wrap {
+    margin-top: 12px;
+    display: none;
+  }
+  .dropzone-wrap.visible {
+    display: block;
+    animation: fade-slide 180ms var(--ease-out);
+  }
+  .dropzone {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 16px;
+    border-radius: var(--radius-inner);
+    border: 1px dashed var(--border-strong);
+    background: var(--card-subtle);
+    transition: border-color var(--duration-fast), background var(--duration-fast);
+    cursor: pointer;
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--border-active);
+    background: var(--card-hover);
+  }
+  .dropzone-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+  .dropzone-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: var(--accent);
+    display: grid;
+    place-items: center;
+    color: var(--foreground-soft);
+  }
+  .json-textarea {
+    width: 100%;
+    min-height: 128px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-inner);
+    border: 1px solid var(--border-strong);
+    background: var(--input-bg);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.6;
+    resize: vertical;
+  }
+
+  /* Inline micro feedback line */
+  .sync-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 12px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    flex-wrap: wrap;
+  }
+  .sync-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .balance-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    padding: 2px 9px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--foreground-soft);
+    border: 1px solid var(--border);
+  }
+
+  /* =========================================================
+     Model Catalog (generous height, clean fade mask, scannable rows)
+     ========================================================= */
+  .catalog-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+
+  .catalog-title-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .section-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+
+  .filter-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--card-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--radius-pill);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    transition: background var(--duration-fast), color var(--duration-fast), box-shadow var(--duration-fast);
+  }
+  .filter-pill:hover { color: var(--foreground); }
+  .filter-pill.active {
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: var(--shadow-segmented);
+  }
+  .filter-pill .count {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    opacity: 0.7;
+  }
+
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 248px;
+    max-width: 100%;
+  }
+  .search-wrap svg.search-icon {
+    position: absolute;
+    left: 11px;
+    color: var(--subtle-foreground);
+    pointer-events: none;
+  }
+  .search-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 42px 0 32px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--input-bg);
+    font-size: 12px;
+    transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  }
+  .search-input::placeholder { color: var(--subtle-foreground); }
+  .search-input:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--accent-strong);
+  }
+  .search-kbd {
+    position: absolute;
+    right: 9px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--card-subtle);
+    color: var(--subtle-foreground);
+    pointer-events: none;
+  }
+  .search-clear {
+    position: absolute;
+    right: 8px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: none;
+    place-items: center;
+    color: var(--muted-foreground);
+    background: var(--accent-strong);
+  }
+  .search-clear.show { display: grid; }
+  .search-clear:hover { color: var(--foreground); }
+
+  .catalog-list-shell {
+    position: relative;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border);
+    background: var(--card-subtle);
+    overflow: hidden;
+  }
+
+  .catalog-list-head {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1.8fr) 86px 104px 100px;
+    gap: 12px;
+    align-items: center;
+    padding: 9px 14px;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--subtle-foreground);
+    border-bottom: 1px solid var(--border);
+    background: var(--card-subtle);
+  }
+
+  .catalog-scroll {
+    max-height: 356px;
+    overflow-y: auto;
+    padding: 4px 6px;
+  }
+
+  .model-row {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1.8fr) 86px 104px 100px;
+    gap: 12px;
+    align-items: center;
+    padding: 9px 10px;
+    border-radius: var(--radius-inner);
+    transition: background var(--duration-fast) var(--ease-out);
+  }
+  .model-row:hover {
+    background: var(--card-hover);
+  }
+  .model-row.is-default {
+    background: var(--accent);
+  }
+
+  .kind-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 22px;
+    width: fit-content;
+    padding: 0 8px;
+    border-radius: var(--radius-pill);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .kind-badge.image { background: var(--port-image-bg); color: var(--port-image); }
+  .kind-badge.video { background: var(--port-video-bg); color: var(--port-video); }
+  .kind-badge.llm { background: var(--port-text-bg); color: var(--port-text); }
+  .kind-badge.audio { background: var(--port-audio-bg); color: var(--port-audio); }
+
+  .model-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .model-name-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .model-name {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .res-chip {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 500;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--accent-strong);
+    color: var(--foreground-soft);
+    flex-shrink: 0;
+  }
+  .model-id-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: fit-content;
+    max-width: 100%;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--subtle-foreground);
+    text-align: left;
+    transition: color var(--duration-fast);
+  }
+  .model-id-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .model-id-btn:hover { color: var(--foreground-soft); }
+  .model-id-btn svg { opacity: 0; transition: opacity var(--duration-fast); flex-shrink: 0; }
+  .model-row:hover .model-id-btn svg { opacity: 0.7; }
+
+  .model-spec {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .model-price {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--foreground-soft);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .model-price .unit {
+    font-weight: 400;
+    font-size: 10.5px;
+    color: var(--subtle-foreground);
+  }
+
+  .model-action {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .set-default-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 26px;
+    min-width: 72px;
+    padding: 0 10px;
+    border-radius: var(--radius-pill);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    border: 1px solid var(--border-strong);
+    background: var(--card);
+    transition: all var(--duration-fast) var(--ease-out);
+  }
+  .set-default-btn:hover {
+    color: var(--foreground);
+    border-color: var(--border-active);
+    background: var(--card-hover);
+  }
+  .set-default-btn.selected {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+    cursor: default;
+  }
+
+  .catalog-empty {
+    padding: 40px 16px;
+    text-align: center;
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+  }
+
+  .catalog-footnote {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted-foreground);
+    flex-wrap: wrap;
+  }
+  .catalog-footnote-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* =========================================================
+     Balanced 2x2 Default Model Routing Grid
+     ========================================================= */
+  .routing-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .routing-head p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+
+  .route-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .route-card {
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border);
+    background: var(--card-subtle);
+    padding: 14px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    transition: border-color var(--duration-fast) var(--ease-out);
+  }
+  .route-card:hover { border-color: var(--border-strong); }
+
+  .route-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .route-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--foreground);
+  }
+
+  .protocol-chip {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted-foreground);
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    border: 1px solid var(--border);
+  }
+
+  .route-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .route-warn {
+    font-size: 11px;
+    color: var(--warning);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* =========================================================
+     Collapsible Advanced Accordion
+     ========================================================= */
+  .accordion {
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border);
+    background: var(--card-subtle);
+    overflow: hidden;
+  }
+  .accordion-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--foreground-soft);
+    text-align: left;
+    transition: background var(--duration-fast);
+  }
+  .accordion-trigger:hover { background: var(--accent); }
+  .accordion-trigger .chevron {
+    transition: transform var(--duration-mid) var(--ease-out);
+    color: var(--muted-foreground);
+  }
+  .accordion.open .accordion-trigger .chevron {
+    transform: rotate(180deg);
+  }
+  .accordion-body {
+    display: none;
+    padding: 4px 16px 16px;
+    border-top: 1px solid var(--border);
+  }
+  .accordion.open .accordion-body {
+    display: block;
+    animation: fade-slide 180ms var(--ease-out);
+  }
+  .mapping-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  /* =========================================================
+     Secondary Nav Tabs (Appearance / Storage previews)
+     ========================================================= */
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding: 18px 20px;
+  }
+  .theme-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border);
+    background: var(--card-subtle);
+    text-align: left;
+    transition: border-color var(--duration-fast), background var(--duration-fast);
+  }
+  .theme-card:hover { border-color: var(--border-strong); }
+  .theme-card.active {
+    border-color: var(--primary);
+    background: var(--accent);
+  }
+  .theme-preview {
+    height: 62px;
+    border-radius: var(--radius-inner);
+    padding: 8px;
+    display: flex;
+    gap: 6px;
+    border: 1px solid var(--border-strong);
+  }
+  .tp-dark { background: #0f0f10; }
+  .tp-light { background: #f3f3f5; }
+  .tp-sys { background: linear-gradient(125deg, #0f0f10 50%, #f3f3f5 50%); }
+
+  .kv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 16px;
+    border-radius: var(--radius-inner);
+    background: var(--card-subtle);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  .kv-row {
+    display: grid;
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+  }
+  .kv-key { color: var(--subtle-foreground); }
+  .kv-val { color: var(--foreground-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* =========================================================
+     Floating Sticky Save Dock (surface-glass)
+     ========================================================= */
+  .save-dock-anchor {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 18px;
+    display: flex;
+    justify-content: center;
+    padding: 0 20px;
+    pointer-events: none;
+    z-index: 50;
+  }
+
+  .save-dock {
+    pointer-events: auto;
+    width: 100%;
+    max-width: 720px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 9px 10px 9px 18px;
+    border-radius: var(--radius-pill);
+    transition: transform 220ms var(--ease-out), border-color var(--duration-fast);
+  }
+  .save-dock.has-dirty {
+    border-color: rgba(251, 191, 36, 0.35);
+    transform: translateY(-2px);
+  }
+
+  .save-dock-status {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 12.5px;
+    color: var(--foreground-soft);
+    min-width: 0;
+  }
+  .save-dock-status span.sub {
+    color: var(--muted-foreground);
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .save-dock-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* Toast */
+  .toast-stack {
+    position: fixed;
+    top: 66px;
+    right: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 80;
+    pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    color: var(--foreground);
+    animation: toast-in 220ms var(--ease-out);
+  }
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(-8px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .spin { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Responsive */
+  @media (max-width: 960px) {
+    .workspace {
+      grid-template-columns: 1fr;
+      gap: 18px;
+      padding: 18px 16px 110px;
+    }
+    .rail {
+      position: static;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .rail-group {
+      flex-direction: row;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+    .rail-label, .rail-summary { display: none; }
+    .endpoint-grid {
+      grid-template-columns: 1fr;
+    }
+    .route-grid {
+      grid-template-columns: 1fr;
+    }
+    .mapping-grid {
+      grid-template-columns: 1fr;
+    }
+    .catalog-list-head {
+      display: none;
+    }
+    .model-row {
+      grid-template-columns: 64px minmax(0, 1fr) auto;
+    }
+    .model-spec, .model-price { display: none; }
+    .theme-grid { grid-template-columns: 1fr; }
+    .keyring-chip { display: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Sticky Top Chrome -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-mark">M</div>
+      <div class="topbar-title-group">
+        <span class="topbar-brand">Mona Canvas</span>
+        <span class="topbar-sep">/</span>
+        <span class="topbar-crumb">设置与环境诊断</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <span class="keyring-chip" title="API Key 仅写入 Windows 凭据管理器，不落盘明文">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        Windows 凭据管理器已保护
+      </span>
+      <button class="icon-btn" id="themeToggle" title="切换深色 / 浅色模式" aria-label="切换主题">
+        <svg id="themeIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+      <button class="btn btn-outline btn-sm" id="btnRefreshAll">
+        <svg id="refreshIcon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        刷新状态
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="workspace">
+
+    <!-- Left Navigation Rail -->
+    <aside class="rail" aria-label="设置分组导航">
+      <div class="rail-group">
+        <div class="rail-label">配置</div>
+        <button class="rail-item active" data-pane="models">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          模型与 API
+          <span class="rail-item-badge" id="railModelCount">20</span>
+        </button>
+        <button class="rail-item" data-pane="appearance">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>
+          外观偏好
+        </button>
+        <button class="rail-item" data-pane="storage">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+          本地存储与诊断
+        </button>
+      </div>
+
+      <div class="rail-summary">
+        <div class="rail-summary-row">
+          <span>当前版本</span>
+          <span class="mono">v0.2.3</span>
+        </div>
+        <div class="rail-summary-row">
+          <span>服务商</span>
+          <span class="mono" id="railProviderName">主站 · 默认</span>
+        </div>
+        <div class="rail-summary-row">
+          <span>密钥状态</span>
+          <span class="mono" style="color: var(--success); display:inline-flex; align-items:center; gap:5px;" id="railKeyState">
+            <span class="dot dot-success"></span>已安全保存
+          </span>
+        </div>
+        <div class="rail-summary-row">
+          <span>SQLite</span>
+          <span class="mono">schema v4</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <main class="content">
+
+      <!-- ============ PANE: Models & API (Main Redesign) ============ -->
+      <section class="page-pane active" id="pane-models">
+
+        <div class="section-head">
+          <div>
+            <h1 class="display">模型与 API</h1>
+            <p>管理生成服务商、凭据与默认模型路由。一个站点可复用文本、图片、视频与音频能力。</p>
+          </div>
+        </div>
+
+        <!-- Compact Single-Row Software Update Strip -->
+        <div class="card update-strip" id="updateCard">
+          <div class="update-left">
+            <div class="update-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/></svg>
+            </div>
+            <div>
+              <div class="update-title-row">
+                <span class="update-title">软件更新</span>
+                <span class="version-pill">v0.2.3</span>
+              </div>
+              <div class="update-status" id="updateStatus">
+                <span class="dot dot-success"></span>
+                当前已是最新版本
+              </div>
+            </div>
+          </div>
+
+          <div class="update-right">
+            <label class="toggle-wrap">
+              <input type="checkbox" class="toggle-input" id="autoUpdateToggle" checked />
+              <span class="toggle" aria-hidden="true"></span>
+              启动时自动检查
+            </label>
+            <button class="btn btn-outline btn-sm" id="btnCheckUpdate">
+              <svg id="updateSpinIcon" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+              检查更新
+            </button>
+          </div>
+        </div>
+
+        <!-- Main Unified Provider Card Shell -->
+        <div class="card-shell">
+
+          <!-- 1. Provider Switcher Tabs -->
+          <div class="provider-tabs-bar">
+            <div class="provider-tabs" id="providerTabs"></div>
+            <div class="status-pill synced" id="dirtyBadge">
+              <span class="dot dot-success"></span>
+              <span>已保存</span>
+            </div>
+          </div>
+
+          <!-- 2. Endpoint & Protocol Configuration -->
+          <div class="card-section">
+            <div class="meta-row">
+              <div class="editable-name-wrap">
+                <input
+                  type="text"
+                  class="name-input"
+                  id="providerNameInput"
+                  maxlength="40"
+                  aria-label="服务商名称"
+                  title="点击修改当前服务商名称"
+                />
+              </div>
+
+              <div class="segmented" role="tablist" aria-label="协议适配器" id="adapterSegment">
+                <button class="seg-btn active" data-adapter="jik" role="tab">即客 JIK API</button>
+                <button class="seg-btn" data-adapter="openai-compatible" role="tab">通用兼容站</button>
+                <button class="seg-btn" data-adapter="aihuw" role="tab">AIHUW 嵌套协议</button>
+                <button class="seg-btn" data-adapter="profile" role="tab">自定义 JSON</button>
+              </div>
+
+              <div class="stepper-field">
+                <span>每站并发</span>
+                <div class="stepper">
+                  <button type="button" id="concMinus" aria-label="减少并发">−</button>
+                  <span class="stepper-val" id="concVal">2</span>
+                  <button type="button" id="concPlus" aria-label="增加并发">＋</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Primary Endpoint Box -->
+            <div class="endpoint-panel">
+              <div class="endpoint-grid">
+                <div class="field">
+                  <div class="field-head">
+                    <label for="baseUrlInput">Base URL</label>
+                    <span class="field-badge mono">主站接口</span>
+                  </div>
+                  <input
+                    id="baseUrlInput"
+                    type="url"
+                    class="input mono"
+                    placeholder="https://example.com/v1"
+                    spellcheck="false"
+                  />
+                </div>
+
+                <div class="field">
+                  <div class="field-head">
+                    <label for="apiKeyInput">API Key</label>
+                    <span class="field-badge">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                      Windows 凭据管理器
+                    </span>
+                  </div>
+                  <div class="input-box">
+                    <input
+                      id="apiKeyInput"
+                      type="password"
+                      class="input mono has-actions"
+                      autocomplete="new-password"
+                      placeholder="留空保留已保存密钥"
+                    />
+                    <div class="input-actions">
+                      <span class="infield-chip" id="keySavedChip">
+                        <span class="dot dot-success" style="width:5px;height:5px;"></span>
+                        已保存
+                      </span>
+                      <button type="button" class="infield-icon-btn" id="toggleKeyVis" title="显示 / 隐藏输入">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                      </button>
+                      <button type="button" class="infield-icon-btn danger" id="removeKeyBtn" title="移除已保存密钥">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <button type="button" class="btn btn-primary btn-lg" id="btnSyncMain">
+                  <svg id="syncMainIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+                  同步模型并保存
+                </button>
+              </div>
+            </div>
+
+            <!-- Secondary Independent Chat Endpoint (calm collapsible!) -->
+            <div class="secondary-endpoint" id="chatEndpointBox">
+              <div class="secondary-endpoint-head">
+                <div class="secondary-endpoint-info">
+                  <span class="secondary-endpoint-title">独立文本接口</span>
+                  <span class="hint-pill" id="chatHintPill">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+                    主站未返回文本模型 · 使用文本节点前请开启
+                  </span>
+                </div>
+                <label class="toggle-wrap">
+                  <input type="checkbox" class="toggle-input" id="enableChatToggle" />
+                  <span class="toggle" aria-hidden="true"></span>
+                  <span id="enableChatText">留空共用主站</span>
+                </label>
+              </div>
+
+              <div class="secondary-endpoint-body">
+                <div class="endpoint-grid">
+                  <div class="field">
+                    <div class="field-head">
+                      <label for="chatUrlInput">文本 Base URL</label>
+                      <span class="field-badge mono">/chat/completions</span>
+                    </div>
+                    <input
+                      id="chatUrlInput"
+                      type="url"
+                      class="input mono"
+                      placeholder="https://api.example.com/v1"
+                      spellcheck="false"
+                    />
+                  </div>
+                  <div class="field">
+                    <div class="field-head">
+                      <label for="chatKeyInput">文本 API Key</label>
+                      <span class="field-badge">独立保存</span>
+                    </div>
+                    <input
+                      id="chatKeyInput"
+                      type="password"
+                      class="input mono"
+                      autocomplete="new-password"
+                      placeholder="填写独立文本接口密钥"
+                    />
+                  </div>
+                  <button type="button" class="btn btn-outline btn-lg" id="btnSyncChat">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+                    同步文本模型
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Custom Protocol JSON Dropzone (shown when adapter === "profile") -->
+            <div class="dropzone-wrap" id="profileZone">
+              <div class="dropzone" id="jsonDropzone">
+                <div class="dropzone-left">
+                  <div class="dropzone-icon">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+                  </div>
+                  <div>
+                    <div style="font-weight:500;font-size:12.5px;">拖入协议描述 JSON 文件，或点击选择</div>
+                    <div style="font-size:11px;color:var(--muted-foreground);">仅支持受限 version 1 JSON 模板，不执行任何脚本</div>
+                  </div>
+                </div>
+                <span class="btn btn-outline btn-sm">选择文件</span>
+                <input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none;" />
+              </div>
+              <textarea class="json-textarea" id="jsonTextarea" spellcheck="false" placeholder='{ "version": 1, "name": "my-provider", "operations": {} }'></textarea>
+            </div>
+
+            <!-- Subtle Sync Feedback Row -->
+            <div class="sync-bar">
+              <div class="sync-bar-left" id="syncFeedback">
+                <span class="dot dot-success"></span>
+                <span>同步成功后自动保存当前服务商配置，已有默认模型和手动规则会保留。</span>
+              </div>
+              <span class="balance-chip" id="balanceChip">
+                余额 ¥86.40 · 142ms
+              </span>
+            </div>
+          </div>
+
+          <!-- 3. Redesigned Model Catalog -->
+          <div class="card-section">
+            <div class="catalog-toolbar">
+              <div class="catalog-title-group">
+                <h2 class="section-title">模型库</h2>
+                <div class="filter-pills" id="catalogFilters" role="tablist" aria-label="按能力筛选"></div>
+              </div>
+
+              <div class="search-wrap">
+                <svg class="search-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input
+                  type="text"
+                  id="catalogSearch"
+                  class="search-input"
+                  placeholder="搜索名称、ID 或分辨率"
+                  aria-label="搜索已同步模型"
+                />
+                <span class="search-kbd" id="searchKbd">/</span>
+                <button type="button" class="search-clear" id="searchClear" aria-label="清空搜索">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="catalog-list-shell">
+              <div class="catalog-list-head">
+                <span>类型</span>
+                <span>模型名称与 ID（点击 ID 可复制）</span>
+                <span style="text-align:right;">时长规格</span>
+                <span style="text-align:right;">参考单价</span>
+                <span style="text-align:right;">默认状态</span>
+              </div>
+              <div class="catalog-scroll" id="catalogList"></div>
+              <div class="catalog-footnote">
+                <span class="catalog-footnote-item">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                  同步后可在对应画布节点直接选用；参考视频可能加价，以实际扣费为准。
+                </span>
+                <span class="mono" style="font-size:10.5px;opacity:0.75;" id="catalogFootCount"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Balanced 2×2 Default Model Routing -->
+          <div class="card-section">
+            <div class="routing-head">
+              <h2 class="section-title">默认模型路由</h2>
+              <p>新建画布节点时默认选用下列模型，可在单个节点内临时覆盖</p>
+            </div>
+            <div class="route-grid" id="routeGrid"></div>
+          </div>
+
+          <!-- 5. Collapsible Advanced Video Endpoint Mapping -->
+          <div class="card-section">
+            <div class="accordion" id="advancedAccordion">
+              <button type="button" class="accordion-trigger" id="advancedTrigger" aria-expanded="false">
+                <span style="display:inline-flex;align-items:center;gap:8px;">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                  高级选项 · 视频端点与响应字段映射
+                </span>
+                <svg class="chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="accordion-body">
+                <div class="mapping-grid">
+                  <div class="field">
+                    <div class="field-head"><label>提交路径</label></div>
+                    <input class="input mono" value="/videos/generations" />
+                  </div>
+                  <div class="field">
+                    <div class="field-head"><label>查询路径</label><span class="field-badge mono">{id}</span></div>
+                    <input class="input mono" value="/videos/generations/{id}" />
+                  </div>
+                  <div class="field">
+                    <div class="field-head"><label>任务编号字段</label></div>
+                    <input class="input mono" value="/data/id" />
+                  </div>
+                  <div class="field">
+                    <div class="field-head"><label>任务状态字段</label></div>
+                    <input class="input mono" value="/data/status" />
+                  </div>
+                  <div class="field">
+                    <div class="field-head"><label>成片地址字段</label></div>
+                    <input class="input mono" value="/data/video_url" />
+                  </div>
+                </div>
+                <p style="margin:12px 0 0;font-size:11px;color:var(--muted-foreground);">
+                  端点相对于 Base URL；嵌套字段支持 JSON Pointer 写法，例如 <code class="mono">/data/video_url</code>。
+                </p>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ============ PANE: Appearance Preview ============ -->
+      <section class="page-pane" id="pane-appearance">
+        <div class="section-head">
+          <div>
+            <h1 class="display">外观偏好</h1>
+            <p>极简黑白灰基底，默认深色模式，将视觉注意力留给图片与视频作品。</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="theme-grid" id="themeCards">
+            <button type="button" class="theme-card active" data-theme="dark">
+              <div class="theme-preview tp-dark">
+                <div style="width:26%;background:#1f1f23;border-radius:6px;"></div>
+                <div style="flex:1;background:#18181b;border-radius:6px;border:1px solid rgba(255,255,255,0.06);"></div>
+              </div>
+              <div>
+                <div style="font-weight:600;font-size:13px;">深色（默认）</div>
+                <div style="font-size:11.5px;color:var(--muted-foreground);">低干扰暗底，突出画面色彩</div>
+              </div>
+            </button>
+            <button type="button" class="theme-card" data-theme="light">
+              <div class="theme-preview tp-light">
+                <div style="width:26%;background:#e4e4e7;border-radius:6px;"></div>
+                <div style="flex:1;background:#ffffff;border-radius:6px;border:1px solid rgba(0,0,0,0.06);"></div>
+              </div>
+              <div>
+                <div style="font-weight:600;font-size:13px;">浅色</div>
+                <div style="font-size:11.5px;color:var(--muted-foreground);">高对比中性亮底</div>
+              </div>
+            </button>
+            <button type="button" class="theme-card" data-theme="system">
+              <div class="theme-preview tp-sys"></div>
+              <div>
+                <div style="font-weight:600;font-size:13px;">跟随系统</div>
+                <div style="font-size:11.5px;color:var(--muted-foreground);">随 Windows 外观自动切换</div>
+              </div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ PANE: Storage Preview ============ -->
+      <section class="page-pane" id="pane-storage">
+        <div class="section-head">
+          <div>
+            <h1 class="display">本地存储与诊断</h1>
+            <p>软件同级 data/ 优先，只读安装目录自动回退至 %LOCALAPPDATA%。</p>
+          </div>
+        </div>
+        <div class="card" style="padding:20px;display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <span class="section-title">目录与数据库概览</span>
+            <span class="version-pill">默认目录 · 可写</span>
+          </div>
+          <div class="kv-list">
+            <div class="kv-row"><span class="kv-key">data_root</span><span class="kv-val">D:\Apps\MonaCanvas\data</span></div>
+            <div class="kv-row"><span class="kv-key">app.db</span><span class="kv-val">D:\Apps\MonaCanvas\data\app.db</span></div>
+            <div class="kv-row"><span class="kv-key">projects</span><span class="kv-val">D:\Apps\MonaCanvas\data\projects</span></div>
+            <div class="kv-row"><span class="kv-key">outputs</span><span class="kv-val">D:\Apps\MonaCanvas\data\projects\...\outputs</span></div>
+            <div class="kv-row"><span class="kv-key">cache</span><span class="kv-val">D:\Apps\MonaCanvas\data\cache</span></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-outline btn-sm" onclick="showToast('演示预览：已打开本地数据目录')">打开数据目录</button>
+            <button class="btn btn-outline btn-sm" onclick="showToast('演示预览：请选择新的上级目录')">迁移工作空间</button>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Sticky Floating Save Dock (frosted glass strictly on fixed chrome) -->
+  <div class="save-dock-anchor">
+    <div class="save-dock surface-glass" id="saveDock">
+      <div class="save-dock-status">
+        <span class="dot dot-success" id="dockDot"></span>
+        <strong id="dockTitle" style="font-weight:500;">配置已是最新状态</strong>
+        <span class="sub" id="dockSub">更换地址需重新填写密钥 · 节点可单独指定模型</span>
+      </div>
+      <div class="save-dock-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="btnRevert" style="display:none;">还原更改</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnSave" disabled>保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+</div>
+
+<script>
+  /* =========================================================
+     Mock Data aligned 1:1 with user's screenshot models & defaults
+     ========================================================= */
+  const SAMPLE_MODELS = [
+    { id: "image-nb21-1K", name: "香蕉 2.1 1K", kind: "image", res: "1K", price: 0.17, unit: "/次" },
+    { id: "image-nb21-2K", name: "香蕉 2.1 2K", kind: "image", res: "2K", price: 0.29, unit: "/次" },
+    { id: "image-nb21-4K", name: "香蕉 2.1 4K", kind: "image", res: "4K", price: 0.60, unit: "/次" },
+    { id: "image-nb3-1K",  name: "香蕉 3.0 1K", kind: "image", res: "1K", price: 0.17, unit: "/次" },
+    { id: "image-nb3-2K",  name: "香蕉 3.0 2K", kind: "image", res: "2K", price: 0.29, unit: "/次" },
+    { id: "image-nb3-4K",  name: "香蕉 3.0 4K", kind: "image", res: "4K", price: 0.58, unit: "/次" },
+    { id: "image-seedream55-1.5K", name: "Seedream 5.5 1.5K", kind: "image", res: "1.5K", price: 0.22, unit: "/次" },
+    { id: "image-seedream55-2K",   name: "Seedream 5.5 2K",   kind: "image", res: "2K",   price: 0.31, unit: "/次" },
+    { id: "flux-pro-1.1-ultra",    name: "Flux Pro 1.1 Ultra", kind: "image", res: "2K",  price: 0.42, unit: "/次" },
+    { id: "seedance-special-2.6-720",  name: "Seedance 2.6 特惠版 720p", kind: "video", res: "720p", seconds: "5–10s", price: 1.20, unit: "/条", refMul: 1.5 },
+    { id: "seedance-special-2.6-1080", name: "Seedance 2.6 特惠版 1080p", kind: "video", res: "1080p", seconds: "5–10s", price: 2.10, unit: "/条", refMul: 1.5 },
+    { id: "seedance-pro-2.0-720",      name: "Seedance 2.0 Pro 720p",  kind: "video", res: "720p", seconds: "5–15s", price: 1.80, unit: "/条" },
+    { id: "seedance-pro-2.0-1080",     name: "Seedance 2.0 Pro 1080p", kind: "video", res: "1080p", seconds: "5–15s", price: 2.90, unit: "/条" },
+    { id: "kling-v2.1-std-5s",  name: "可灵 v2.1 标准版", kind: "video", res: "720p",  seconds: "5–10s", price: 1.50, unit: "/条" },
+    { id: "kling-v2.1-pro-10s", name: "可灵 v2.1 专业版", kind: "video", res: "1080p", seconds: "5–10s", price: 3.20, unit: "/条", refMul: 1.2 },
+    { id: "veo-3-fast-720",     name: "Veo 3 Fast",       kind: "video", res: "720p",  seconds: "4–8s",  price: 2.60, unit: "/条" },
+    { id: "veo-3-quality-1080", name: "Veo 3 Quality",    kind: "video", res: "1080p", seconds: "4–8s",  price: 4.80, unit: "/条" },
+    { id: "sora-2-720",         name: "Sora 2 标准",      kind: "video", res: "720p",  seconds: "5–12s", price: 3.50, unit: "/条" },
+    { id: "hailuo-02-768",      name: "海螺 02 导演版",   kind: "video", res: "768p",  seconds: "6–10s", price: 1.90, unit: "/条" },
+    { id: "wan-2.5-1080",       name: "通义万相 2.5",     kind: "video", res: "1080p", seconds: "5–10s", price: 1.35, unit: "/条" },
+  ];
+
+  const KIND_META = {
+    image: { label: "图片", icon: "image" },
+    video: { label: "视频", icon: "video" },
+    llm:   { label: "文本", icon: "text"  },
+    audio: { label: "音频", icon: "audio" },
+  };
+
+  const ROUTE_DEFS = [
+    { key: "llm",   label: "文本生成", protocol: "Chat Completions", dot: "dot-text",  placeholder: "选择或输入文本模型", hasBatch: false, refMax: 4 },
+    { key: "image", label: "图片生成", protocol: "Images",           dot: "dot-image", placeholder: "选择或输入图片模型", hasBatch: true,  refMax: 8 },
+    { key: "video", label: "视频生成", protocol: "Videos",           dot: "dot-video", placeholder: "选择或输入视频模型", hasBatch: false, refMax: 30 },
+    { key: "audio", label: "音频生成", protocol: "Audio",            dot: "dot-audio", placeholder: "选择或输入音频模型", hasBatch: false, refMax: 1 },
+  ];
+
+  function createDefaultSites() {
+    return [
+      {
+        id: "site-main",
+        name: "主站",
+        isDefault: true,
+        adapter: "jik",
+        concurrency: 2,
+        baseUrl: "https://gzydjh.top/v1",
+        hasKey: true,
+        removeKey: false,
+        chatEnabled: false,
+        chatUrl: "",
+        models: SAMPLE_MODELS,
+        defaults: {
+          llm: "",
+          image: "image-seedream55-1.5K",
+          video: "seedance-special-2.6-720",
+          audio: "",
+        },
+        refLimits: { llm: 1, image: 1, video: 30, audio: 0 },
+        imageBatch: 8,
+        balance: 86.40,
+        latency: 142,
+      },
+    ];
+  }
+
+  let savedSites = JSON.parse(JSON.stringify(createDefaultSites()));
+  let sites = JSON.parse(JSON.stringify(savedSites));
+  let activeIdx = 0;
+  let filterKind = "all";
+  let searchQuery = "";
+  let dirty = false;
+
+  const current = () => sites[activeIdx];
+  const savedCurrent = () => savedSites[activeIdx];
+
+  /* =========================================================
+     Toast Helper
+     ========================================================= */
+  function showToast(text, tone = "default") {
+    const stack = document.getElementById("toastStack");
+    const el = document.createElement("div");
+    el.className = "toast surface-glass";
+    const color = tone === "success" ? "var(--success)" : tone === "warning" ? "var(--warning)" : tone === "danger" ? "var(--danger)" : "var(--foreground)";
+    el.innerHTML = `<span class="dot" style="background:${color};"></span><span>${text}</span>`;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.style.transition = "opacity 200ms, transform 200ms";
+      el.style.opacity = "0";
+      el.style.transform = "translateY(-6px)";
+      setTimeout(() => el.remove(), 220);
+    }, 2600);
+  }
+
+  /* =========================================================
+     Dirty State Management
+     ========================================================= */
+  function markDirty(next = true) {
+    dirty = next;
+    const badge = document.getElementById("dirtyBadge");
+    const dock = document.getElementById("saveDock");
+    const dockDot = document.getElementById("dockDot");
+    const dockTitle = document.getElementById("dockTitle");
+    const dockSub = document.getElementById("dockSub");
+    const btnRevert = document.getElementById("btnRevert");
+    const btnSave = document.getElementById("btnSave");
+
+    if (dirty) {
+      badge.className = "status-pill dirty";
+      badge.innerHTML = `<span class="dot dot-warning"></span><span>未保存更改</span>`;
+      dock.classList.add("has-dirty");
+      dockDot.className = "dot dot-warning";
+      dockTitle.textContent = "有未保存的更改";
+      dockSub.textContent = "切换服务商前请先保存当前配置";
+      btnRevert.style.display = "inline-flex";
+      btnSave.disabled = false;
+    } else {
+      badge.className = "status-pill synced";
+      badge.innerHTML = `<span class="dot dot-success"></span><span>已保存</span>`;
+      dock.classList.remove("has-dirty");
+      dockDot.className = "dot dot-success";
+      dockTitle.textContent = "配置已是最新状态";
+      dockSub.textContent = "更换地址需重新填写密钥 · 节点可单独指定模型";
+      btnRevert.style.display = "none";
+      btnSave.disabled = true;
+    }
+  }
+
+  /* =========================================================
+     Render Functions
+     ========================================================= */
+  function renderProviderTabs() {
+    const host = document.getElementById("providerTabs");
+    host.innerHTML = "";
+    sites.forEach((site, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "provider-tab" + (i === activeIdx ? " active" : "");
+      const dotClass = site.hasKey && !site.removeKey ? "dot-success" : "dot-muted";
+      btn.innerHTML = `<span class="dot ${dotClass}"></span><span>${escapeHtml(site.name)}</span>` + (i === 0 ? `<span class="default-tag">默认</span>` : "");
+      btn.onclick = () => {
+        if (i === activeIdx) return;
+        if (dirty) {
+          showToast("请先保存或还原当前服务商的更改", "warning");
+          return;
+        }
+        activeIdx = i;
+        renderAll();
+      };
+      host.appendChild(btn);
+    });
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "add-provider-btn";
+    addBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>添加服务商`;
+    addBtn.onclick = () => {
+      if (dirty) {
+        showToast("请先保存当前服务商再新建", "warning");
+        return;
+      }
+      const nextNum = sites.length + 1;
+      const draft = {
+        id: "site-" + Date.now(),
+        name: `服务商 ${nextNum}`,
+        isDefault: false,
+        adapter: "openai-compatible",
+        concurrency: 2,
+        baseUrl: "",
+        hasKey: false,
+        removeKey: false,
+        chatEnabled: false,
+        chatUrl: "",
+        models: [],
+        defaults: { llm: "", image: "", video: "", audio: "" },
+        refLimits: { llm: 1, image: 1, video: 1, audio: 0 },
+        imageBatch: 4,
+        balance: null,
+        latency: null,
+      };
+      sites.push(draft);
+      savedSites.push(JSON.parse(JSON.stringify(draft)));
+      activeIdx = sites.length - 1;
+      renderAll();
+      markDirty(true);
+      showToast(`已新增「${draft.name}」，请填写 Base URL 与密钥`);
+    };
+    host.appendChild(addBtn);
+  }
+
+  function renderFormFields() {
+    const s = current();
+    document.getElementById("providerNameInput").value = s.name;
+    document.getElementById("baseUrlInput").value = s.baseUrl;
+    document.getElementById("concVal").textContent = String(s.concurrency);
+    document.getElementById("concMinus").disabled = s.concurrency <= 1;
+    document.getElementById("concPlus").disabled = s.concurrency >= 8;
+
+    document.getElementById("railProviderName").textContent = s.name + (activeIdx === 0 ? " · 默认" : "");
+    document.getElementById("railModelCount").textContent = String(s.models.length);
+
+    // Adapter buttons
+    document.querySelectorAll("#adapterSegment .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.adapter === s.adapter);
+    });
+    document.getElementById("profileZone").classList.toggle("visible", s.adapter === "profile");
+
+    // Key chip & state
+    const chip = document.getElementById("keySavedChip");
+    const rmBtn = document.getElementById("removeKeyBtn");
+    const keyInput = document.getElementById("apiKeyInput");
+    const railKey = document.getElementById("railKeyState");
+    if (s.hasKey && !s.removeKey) {
+      chip.style.display = "inline-flex";
+      chip.className = "infield-chip";
+      chip.innerHTML = `<span class="dot dot-success" style="width:5px;height:5px;"></span>已保存`;
+      keyInput.placeholder = "留空保留已保存密钥";
+      rmBtn.style.display = "grid";
+      rmBtn.title = "移除已保存密钥";
+      railKey.style.color = "var(--success)";
+      railKey.innerHTML = `<span class="dot dot-success"></span>已安全保存`;
+    } else if (s.removeKey) {
+      chip.style.display = "inline-flex";
+      chip.className = "infield-chip removed";
+      chip.textContent = "待移除";
+      keyInput.placeholder = "保存后将移除旧密钥";
+      rmBtn.style.display = "grid";
+      rmBtn.title = "撤销移除";
+      railKey.style.color = "var(--danger)";
+      railKey.innerHTML = `<span class="dot" style="background:var(--danger);"></span>保存后移除`;
+    } else {
+      chip.style.display = "none";
+      keyInput.placeholder = "填写 API Key";
+      rmBtn.style.display = "none";
+      railKey.style.color = "var(--muted-foreground)";
+      railKey.innerHTML = `<span class="dot dot-muted"></span>未配置`;
+    }
+
+    // Secondary chat endpoint toggle
+    const hasLlm = s.models.some((m) => m.kind === "llm");
+    const chatBox = document.getElementById("chatEndpointBox");
+    const chatToggle = document.getElementById("enableChatToggle");
+    const chatText = document.getElementById("enableChatText");
+    const chatHint = document.getElementById("chatHintPill");
+    chatToggle.checked = s.chatEnabled;
+    chatBox.classList.toggle("open", s.chatEnabled);
+    chatText.textContent = s.chatEnabled ? "已启用独立接口" : "留空共用主站";
+    document.getElementById("chatUrlInput").value = s.chatUrl;
+    if (hasLlm) {
+      chatHint.className = "hint-pill neutral";
+      chatHint.textContent = "主站已包含文本模型 · 按需覆盖";
+    } else {
+      chatHint.className = "hint-pill";
+      chatHint.innerHTML = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>主站未返回文本模型 · 使用文本节点前请开启`;
+    }
+
+    // Balance badge
+    const bal = document.getElementById("balanceChip");
+    if (s.balance != null) {
+      bal.style.display = "inline-flex";
+      bal.textContent = `余额 ¥${s.balance.toFixed(2)} · ${s.latency}ms`;
+    } else {
+      bal.style.display = "none";
+    }
+  }
+
+  function renderCatalog() {
+    const s = current();
+    const models = s.models;
+    const filtersHost = document.getElementById("catalogFilters");
+    const listHost = document.getElementById("catalogList");
+    const footCount = document.getElementById("catalogFootCount");
+
+    const counts = { all: models.length, image: 0, video: 0, llm: 0, audio: 0 };
+    models.forEach((m) => { if (counts[m.kind] != null) counts[m.kind]++; });
+
+    const tabs = [
+      { key: "all", label: "全部", count: counts.all },
+      { key: "image", label: "图片", count: counts.image },
+      { key: "video", label: "视频", count: counts.video },
+      { key: "llm", label: "文本", count: counts.llm },
+      { key: "audio", label: "音频", count: counts.audio },
+    ].filter((t) => t.key === "all" || t.count > 0);
+
+    if (!tabs.some((t) => t.key === filterKind)) filterKind = "all";
+
+    filtersHost.innerHTML = tabs
+      .map(
+        (t) =>
+          `<button type="button" class="filter-pill${t.key === filterKind ? " active" : ""}" data-kind="${t.key}">${t.label}<span class="count">${t.count}</span></button>`
+      )
+      .join("");
+    filtersHost.querySelectorAll(".filter-pill").forEach((b) => {
+      b.onclick = () => {
+        filterKind = b.dataset.kind;
+        renderCatalog();
+      };
+    });
+
+    const q = searchQuery.trim().toLowerCase();
+    const shown = models.filter((m) => {
+      if (filterKind !== "all" && m.kind !== filterKind) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        (m.res && m.res.toLowerCase().includes(q))
+      );
+    });
+
+    if (!models.length) {
+      listHost.innerHTML = `<div class="catalog-empty">尚未同步模型 · 填写 Base URL 与 API Key 后点击「同步模型并保存」</div>`;
+      footCount.textContent = "0 个模型";
+      return;
+    }
+
+    if (!shown.length) {
+      listHost.innerHTML = `<div class="catalog-empty">没有匹配「${escapeHtml(searchQuery)}」的模型</div>`;
+      footCount.textContent = `显示 0 / ${models.length}`;
+      return;
+    }
+
+    listHost.innerHTML = shown
+      .map((m) => {
+        const isDef = s.defaults[m.kind] === m.id;
+        const meta = KIND_META[m.kind] || { label: m.kind };
+        return `
+          <div class="model-row${isDef ? " is-default" : ""}">
+            <span class="kind-badge ${m.kind}">${meta.label}</span>
+            <div class="model-main">
+              <div class="model-name-line">
+                <span class="model-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</span>
+                ${m.res ? `<span class="res-chip">${escapeHtml(m.res)}</span>` : ""}
+              </div>
+              <button type="button" class="model-id-btn" data-copy="${escapeHtml(m.id)}" title="点击复制模型 ID">
+                <span>${escapeHtml(m.id)}</span>
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+            <span class="model-spec">${m.seconds || "—"}</span>
+            <span class="model-price" title="${m.refMul ? "带参考视频 ×" + m.refMul : "同步时单价"}">
+              ¥${m.price.toFixed(2)}<span class="unit">${m.unit}</span>
+            </span>
+            <div class="model-action">
+              <button type="button" class="set-default-btn${isDef ? " selected" : ""}" data-set-kind="${m.kind}" data-set-id="${escapeHtml(m.id)}" ${isDef ? "disabled" : ""}>
+                ${isDef ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M20 6 9 17l-5-5"/></svg>当前默认` : "设为默认"}
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listHost.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.copy;
+        navigator.clipboard?.writeText(id).catch(() => {});
+        showToast(`已复制模型 ID：${id}`, "success");
+      };
+    });
+
+    listHost.querySelectorAll("[data-set-id]").forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.setKind;
+        const id = btn.dataset.setId;
+        s.defaults[k] = id;
+        markDirty(true);
+        renderCatalog();
+        renderRouteGrid();
+        showToast(`已将 ${id} 设为默认${KIND_META[k].label}模型`, "success");
+      };
+    });
+
+    footCount.textContent = `显示 ${shown.length} / ${models.length} 个模型`;
+  }
+
+  function renderRouteGrid() {
+    const s = current();
+    const host = document.getElementById("routeGrid");
+    host.innerHTML = ROUTE_DEFS.map((r) => {
+      const val = s.defaults[r.key] || "";
+      const refVal = s.refLimits[r.key] ?? 0;
+      const showNoLlmWarn = r.key === "llm" && !val && !s.chatEnabled;
+      return `
+        <div class="route-card">
+          <div class="route-card-head">
+            <span class="route-title"><span class="dot ${r.dot}"></span>${r.label}</span>
+            <span class="protocol-chip">${r.protocol}</span>
+          </div>
+          <input
+            type="text"
+            class="input mono"
+            data-route-input="${r.key}"
+            value="${escapeHtml(val)}"
+            placeholder="${r.placeholder}"
+          />
+          <div class="route-meta">
+            <div class="stepper-field">
+              <span>参考图上限</span>
+              <div class="stepper">
+                <button type="button" data-ref-step="${r.key}" data-delta="-1" ${refVal <= 0 ? "disabled" : ""}>−</button>
+                <span class="stepper-val">${refVal === 0 ? "关" : refVal + " 张"}</span>
+                <button type="button" data-ref-step="${r.key}" data-delta="1" ${refVal >= r.refMax ? "disabled" : ""}>＋</button>
+              </div>
+            </div>
+            ${
+              r.hasBatch
+                ? `<div class="stepper-field">
+                    <span>每批上限</span>
+                    <div class="stepper">
+                      <button type="button" id="batchMinus" ${s.imageBatch <= 1 ? "disabled" : ""}>−</button>
+                      <span class="stepper-val">${s.imageBatch} 张</span>
+                      <button type="button" id="batchPlus" ${s.imageBatch >= 8 ? "disabled" : ""}>＋</button>
+                    </div>
+                  </div>`
+                : showNoLlmWarn
+                  ? `<span class="route-warn">需开启独立文本接口</span>`
+                  : `<span style="font-size:11px;color:var(--subtle-foreground);">按模型单独保存</span>`
+            }
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    host.querySelectorAll("[data-route-input]").forEach((inp) => {
+      inp.oninput = () => {
+        s.defaults[inp.dataset.routeInput] = inp.value;
+        markDirty(true);
+        renderCatalog();
+      };
+    });
+
+    host.querySelectorAll("[data-ref-step]").forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.refStep;
+        const delta = Number(btn.dataset.delta);
+        const def = ROUTE_DEFS.find((d) => d.key === k);
+        const next = Math.max(0, Math.min(def.refMax, (s.refLimits[k] ?? 0) + delta));
+        s.refLimits[k] = next;
+        markDirty(true);
+        renderRouteGrid();
+      };
+    });
+
+    const bm = document.getElementById("batchMinus");
+    const bp = document.getElementById("batchPlus");
+    if (bm) bm.onclick = () => { s.imageBatch = Math.max(1, s.imageBatch - 1); markDirty(true); renderRouteGrid(); };
+    if (bp) bp.onclick = () => { s.imageBatch = Math.min(8, s.imageBatch + 1); markDirty(true); renderRouteGrid(); };
+  }
+
+  function renderAll() {
+    renderProviderTabs();
+    renderFormFields();
+    renderCatalog();
+    renderRouteGrid();
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  /* =========================================================
+     Event Wiring
+     ========================================================= */
+  // Rail tab switching
+  document.querySelectorAll(".rail-item").forEach((item) => {
+    item.onclick = () => {
+      document.querySelectorAll(".rail-item").forEach((r) => r.classList.remove("active"));
+      item.classList.add("active");
+      document.querySelectorAll(".page-pane").forEach((p) => p.classList.remove("active"));
+      document.getElementById("pane-" + item.dataset.pane).classList.add("active");
+    };
+  });
+
+  // Theme toggle
+  function applyTheme(mode) {
+    const html = document.documentElement;
+    const isDark = mode === "dark" || (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    html.classList.toggle("dark", isDark);
+    document.querySelectorAll("#themeCards .theme-card").forEach((c) => c.classList.toggle("active", c.dataset.theme === mode));
+    document.getElementById("themeIcon").innerHTML = isDark
+      ? `<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>`
+      : `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`;
+  }
+  document.getElementById("themeToggle").onclick = () => {
+    applyTheme(document.documentElement.classList.contains("dark") ? "light" : "dark");
+  };
+  document.querySelectorAll("#themeCards .theme-card").forEach((c) => {
+    c.onclick = () => { applyTheme(c.dataset.theme); showToast(`已切换为「${c.dataset.theme === "dark" ? "深色" : c.dataset.theme === "light" ? "浅色" : "跟随系统"}」外观`); };
+  });
+
+  // Refresh button
+  document.getElementById("btnRefreshAll").onclick = () => {
+    const icon = document.getElementById("refreshIcon");
+    icon.classList.add("spin");
+    setTimeout(() => {
+      icon.classList.remove("spin");
+      showToast("环境状态与本地数据库已刷新", "success");
+    }, 650);
+  };
+
+  // Software update check
+  document.getElementById("btnCheckUpdate").onclick = () => {
+    const btn = document.getElementById("btnCheckUpdate");
+    const icon = document.getElementById("updateSpinIcon");
+    const status = document.getElementById("updateStatus");
+    btn.disabled = true;
+    icon.classList.add("spin");
+    status.innerHTML = `<span class="dot dot-warning"></span>正在检查 GitHub Releases…`;
+    setTimeout(() => {
+      btn.disabled = false;
+      icon.classList.remove("spin");
+      status.innerHTML = `<span class="dot dot-success"></span>当前已是最新版本`;
+      showToast("Mona Canvas v0.2.3 已是最新版本", "success");
+    }, 850);
+  };
+
+  document.getElementById("autoUpdateToggle").onchange = (e) => {
+    showToast(e.target.checked ? "已开启启动时自动检查更新" : "已关闭启动时自动检查更新");
+  };
+
+  // Provider inputs
+  document.getElementById("providerNameInput").oninput = (e) => {
+    current().name = e.target.value || "未命名服务商";
+    markDirty(true);
+    renderProviderTabs();
+    document.getElementById("railProviderName").textContent = current().name + (activeIdx === 0 ? " · 默认" : "");
+  };
+
+  document.getElementById("baseUrlInput").oninput = (e) => {
+    current().baseUrl = e.target.value;
+    markDirty(true);
+  };
+
+  document.querySelectorAll("#adapterSegment .seg-btn").forEach((b) => {
+    b.onclick = () => {
+      current().adapter = b.dataset.adapter;
+      markDirty(true);
+      renderFormFields();
+    };
+  });
+
+  document.getElementById("concMinus").onclick = () => {
+    current().concurrency = Math.max(1, current().concurrency - 1);
+    markDirty(true);
+    renderFormFields();
+  };
+  document.getElementById("concPlus").onclick = () => {
+    current().concurrency = Math.min(8, current().concurrency + 1);
+    markDirty(true);
+    renderFormFields();
+  };
+
+  // Key visibility & remove
+  document.getElementById("toggleKeyVis").onclick = () => {
+    const inp = document.getElementById("apiKeyInput");
+    inp.type = inp.type === "password" ? "text" : "password";
+  };
+  document.getElementById("removeKeyBtn").onclick = () => {
+    current().removeKey = !current().removeKey;
+    markDirty(true);
+    renderFormFields();
+    renderProviderTabs();
+    showToast(current().removeKey ? "已标记移除密钥，点击保存生效" : "已撤销移除密钥", current().removeKey ? "warning" : "default");
+  };
+  document.getElementById("apiKeyInput").oninput = () => {
+    if (current().removeKey) current().removeKey = false;
+    markDirty(true);
+  };
+
+  // Secondary chat endpoint toggle
+  document.getElementById("enableChatToggle").onchange = (e) => {
+    current().chatEnabled = e.target.checked;
+    markDirty(true);
+    renderFormFields();
+    renderRouteGrid();
+  };
+  document.getElementById("chatUrlInput").oninput = (e) => {
+    current().chatUrl = e.target.value;
+    markDirty(true);
+  };
+
+  // Sync main / chat simulation
+  document.getElementById("btnSyncMain").onclick = () => {
+    const icon = document.getElementById("syncMainIcon");
+    const btn = document.getElementById("btnSyncMain");
+    const fb = document.getElementById("syncFeedback");
+    if (!current().baseUrl.trim()) {
+      showToast("请先填写主站 Base URL", "danger");
+      return;
+    }
+    btn.disabled = true;
+    icon.classList.add("spin");
+    fb.innerHTML = `<span class="dot dot-warning"></span><span>正在测试连通性并拉取模型列表…</span>`;
+    setTimeout(() => {
+      btn.disabled = false;
+      icon.classList.remove("spin");
+      if (!current().models.length) current().models = [...SAMPLE_MODELS];
+      current().latency = 118 + Math.floor(Math.random() * 48);
+      if (current().balance == null) current().balance = 86.40;
+      savedSites = JSON.parse(JSON.stringify(sites));
+      markDirty(false);
+      renderAll();
+      fb.innerHTML = `<span class="dot dot-success"></span><span>主站已同步并保存 ${current().models.length} 个模型 · 延迟 ${current().latency}ms</span>`;
+      showToast(`同步成功：共 ${current().models.length} 个可用模型`, "success");
+    }, 850);
+  };
+
+  document.getElementById("btnSyncChat").onclick = () => {
+    if (!current().chatUrl.trim()) {
+      showToast("请先填写独立文本接口 Base URL", "warning");
+      return;
+    }
+    showToast("演示预览：已模拟拉取 3 个文本模型", "success");
+  };
+
+  // JSON Dropzone
+  const dz = document.getElementById("jsonDropzone");
+  const fi = document.getElementById("jsonFileInput");
+  dz.onclick = () => fi.click();
+  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
+  dz.ondragleave = () => dz.classList.remove("dragover");
+  dz.ondrop = (e) => {
+    e.preventDefault();
+    dz.classList.remove("dragover");
+    const file = e.dataTransfer.files?.[0];
+    if (file) readProtocolFile(file);
+  };
+  fi.onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) readProtocolFile(file);
+    e.target.value = "";
+  };
+  async function readProtocolFile(file) {
+    try {
+      const txt = await file.text();
+      JSON.parse(txt);
+      document.getElementById("jsonTextarea").value = txt;
+      markDirty(true);
+      showToast(`已载入协议模板：${file.name}`, "success");
+    } catch {
+      showToast("JSON 格式无效，请检查后重试", "danger");
+    }
+  }
+
+  // Search input + "/" shortcut
+  const searchEl = document.getElementById("catalogSearch");
+  const clearEl = document.getElementById("searchClear");
+  const kbdEl = document.getElementById("searchKbd");
+  searchEl.oninput = () => {
+    searchQuery = searchEl.value;
+    clearEl.classList.toggle("show", !!searchQuery);
+    kbdEl.style.display = searchQuery ? "none" : "inline-block";
+    renderCatalog();
+  };
+  clearEl.onclick = () => {
+    searchQuery = "";
+    searchEl.value = "";
+    clearEl.classList.remove("show");
+    kbdEl.style.display = "inline-block";
+    renderCatalog();
+    searchEl.focus();
+  };
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
+      e.preventDefault();
+      searchEl.focus();
+    }
+  });
+
+  // Advanced accordion
+  document.getElementById("advancedTrigger").onclick = () => {
+    const acc = document.getElementById("advancedAccordion");
+    const open = acc.classList.toggle("open");
+    document.getElementById("advancedTrigger").setAttribute("aria-expanded", String(open));
+  };
+
+  // Save / Revert dock
+  document.getElementById("btnSave").onclick = () => {
+    if (current().removeKey) {
+      current().hasKey = false;
+      current().removeKey = false;
+    } else if (document.getElementById("apiKeyInput").value.trim()) {
+      current().hasKey = true;
+      document.getElementById("apiKeyInput").value = "";
+    }
+    savedSites = JSON.parse(JSON.stringify(sites));
+    markDirty(false);
+    renderAll();
+    showToast("配置已安全保存至本地与 Windows 凭据管理器", "success");
+  };
+
+  document.getElementById("btnRevert").onclick = () => {
+    sites = JSON.parse(JSON.stringify(savedSites));
+    document.getElementById("apiKeyInput").value = "";
+    markDirty(false);
+    renderAll();
+    showToast("已还原为上次保存的配置");
+  };
+
+  // Initial render
+  renderAll();
+</script>
+</body>
+</html>

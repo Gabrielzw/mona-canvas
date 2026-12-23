@@ -60,9 +60,19 @@ pub struct Settings {
     pub video: String,
     #[serde(default)]
     pub audio: String,
+    #[serde(default)]
+    pub r2_endpoint: String,
+    #[serde(default)]
+    pub r2_bucket: String,
+    #[serde(default = "default_r2_region")]
+    pub r2_region: String,
+    #[serde(default = "default_r2_url_ttl_minutes")]
+    pub r2_url_ttl_minutes: u32,
     pub concurrency: usize,
     #[serde(default)]
     pub adapter: String,
+    #[serde(default = "auto_aihuw_line")]
+    pub aihuw_line: String,
     #[serde(default)]
     pub protocol_profile: Option<String>,
     pub jik: bool,
@@ -75,8 +85,20 @@ pub struct Settings {
     pub audio_path: String,
 }
 
+fn auto_aihuw_line() -> String {
+    "auto".into()
+}
+
 fn default_audio_path() -> String {
     "audio/speech".into()
+}
+
+fn default_r2_region() -> String {
+    "auto".into()
+}
+
+fn default_r2_url_ttl_minutes() -> u32 {
+    24 * 60
 }
 
 impl Default for Settings {
@@ -99,8 +121,13 @@ impl Default for Settings {
             reference_limits: Default::default(),
             video: "seedance-2.5-flash-480".into(),
             audio: String::new(),
+            r2_endpoint: String::new(),
+            r2_bucket: String::new(),
+            r2_region: default_r2_region(),
+            r2_url_ttl_minutes: default_r2_url_ttl_minutes(),
             concurrency: 2,
             adapter: "jik".into(),
+            aihuw_line: auto_aihuw_line(),
             protocol_profile: None,
             jik: true,
             video_path: "videos".into(),
@@ -147,6 +174,12 @@ impl Settings {
         ) {
             return Err(AppError::Ai("不支持的协议适配器".into()));
         }
+        if !matches!(
+            self.aihuw_line.as_str(),
+            "auto" | "mcmb" | "qqjy" | "xgxg" | "sjnw" | "zrst" | "ayou" | "xisi" | "daa"
+        ) {
+            return Err(AppError::Ai("请选择受支持的 AIHUW 视频线路".into()));
+        }
         self.jik = self.adapter == "jik";
         if self.adapter == "profile" {
             let raw = self
@@ -191,6 +224,48 @@ impl Settings {
         {
             return Err(AppError::Ai("每批图片上限应为 1、2、4 或 8 张".into()));
         }
+        let has_r2_config = !self.r2_endpoint.trim().is_empty()
+            || !self.r2_bucket.trim().is_empty()
+            || self.r2_region.trim() != "auto";
+        if has_r2_config {
+            if self.r2_endpoint.trim().is_empty()
+                || self.r2_bucket.trim().is_empty()
+                || !(3..=63).contains(&self.r2_bucket.len())
+                || !self
+                    .r2_bucket
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b".-".contains(&c))
+                || self.r2_bucket.starts_with(['.', '-'])
+                || self.r2_bucket.ends_with(['.', '-'])
+                || self.r2_bucket.contains("..")
+                || self.r2_region.trim().is_empty()
+                || self
+                    .r2_region
+                    .chars()
+                    .any(|c| !c.is_ascii_alphanumeric() && !"-".contains(c))
+            {
+                return Err(AppError::Ai(
+                    "请检查 R2 端点、桶名和区域；桶名使用 3–63 位小写字母、数字、点或连字符".into(),
+                ));
+            }
+            let endpoint = Url::parse(self.r2_endpoint.trim())
+                .map_err(|_| AppError::Ai("请输入有效的 R2 S3 API 端点".into()))?;
+            if !valid_origin(&endpoint)
+                || endpoint.scheme() != "https"
+                || endpoint.path() != "/"
+                || endpoint.query().is_some()
+                || endpoint.fragment().is_some()
+            {
+                return Err(AppError::Ai("R2 端点必须是 HTTPS 根地址".into()));
+            }
+            self.r2_endpoint = endpoint.as_str().trim_end_matches('/').to_owned();
+            self.r2_region = self.r2_region.trim().to_owned();
+            if !(360..=10_080).contains(&self.r2_url_ttl_minutes) {
+                return Err(AppError::Ai(
+                    "R2 临时链接有效期应为 6 小时至 7 天，以覆盖视频排队时间".into(),
+                ));
+            }
+        }
         self.base_url = normalize(&self.base_url)?;
         self.chat_url = if self.chat_url.trim().is_empty() {
             String::new()
@@ -234,6 +309,16 @@ pub struct Saved {
     pub settings: Settings,
     key_ref: String,
     chat_ref: String,
+    #[serde(default)]
+    r2_access_ref: String,
+    #[serde(default)]
+    r2_secret_ref: String,
+}
+
+#[derive(Clone)]
+pub struct R2Credentials {
+    pub access_key_id: String,
+    pub secret_access_key: String,
 }
 
 #[derive(Serialize)]
@@ -242,6 +327,7 @@ pub struct PublicSettings {
     settings: Settings,
     has_key: bool,
     has_chat_key: bool,
+    has_r2_credentials: bool,
 }
 
 impl Saved {
@@ -249,6 +335,8 @@ impl Saved {
         Ok([
             security::read(&self.key_ref)?,
             security::read(&self.chat_ref)?,
+            security::read(&self.r2_access_ref)?,
+            security::read(&self.r2_secret_ref)?,
         ]
         .into_iter()
         .flatten()
@@ -261,7 +349,23 @@ impl Saved {
             settings: self.settings.clone(),
             has_key: security::read(&self.key_ref)?.is_some(),
             has_chat_key: security::read(&self.chat_ref)?.is_some(),
+            has_r2_credentials: security::read(&self.r2_access_ref)?.is_some()
+                && security::read(&self.r2_secret_ref)?.is_some(),
         })
+    }
+    pub fn r2_credentials(&self) -> AppResult<Option<R2Credentials>> {
+        let access_key_id = security::read(&self.r2_access_ref)?.unwrap_or_default();
+        let secret_access_key = security::read(&self.r2_secret_ref)?.unwrap_or_default();
+        match (access_key_id.is_empty(), secret_access_key.is_empty()) {
+            (true, true) => Ok(None),
+            (false, false) => Ok(Some(R2Credentials {
+                access_key_id,
+                secret_access_key,
+            })),
+            _ => Err(AppError::Ai(
+                "R2 凭据未填写完整，请同时保存 Access Key ID 和 Secret Access Key".into(),
+            )),
+        }
     }
     pub fn key(&self, chat: bool, url: &str, draft: Option<&str>) -> AppResult<String> {
         if let Some(key) = draft.map(str::trim).filter(|k| !k.is_empty()) {
@@ -324,9 +428,20 @@ impl Database {
     // None keeps the credential for an unchanged URL; an empty string explicitly removes it.
     pub fn save_provider(
         &self,
+        settings: Settings,
+        key: Option<String>,
+        chat_key: Option<String>,
+    ) -> AppResult<PublicSettings> {
+        self.save_provider_with_r2(settings, key, chat_key, None, None)
+    }
+
+    pub fn save_provider_with_r2(
+        &self,
         mut settings: Settings,
         key: Option<String>,
         chat_key: Option<String>,
+        r2_access_key_id: Option<String>,
+        r2_secret_access_key: Option<String>,
     ) -> AppResult<PublicSettings> {
         settings.validate()?;
         let conn = self.conn.lock().unwrap();
@@ -334,6 +449,17 @@ impl Database {
             Err(AppError::Ai(_)) => Saved::default(),
             other => other?,
         };
+        let has_r2_endpoint = !settings.r2_endpoint.is_empty() && !settings.r2_bucket.is_empty();
+        let has_new_r2_credentials = r2_access_key_id
+            .as_deref()
+            .into_iter()
+            .chain(r2_secret_access_key.as_deref())
+            .any(|value| !value.trim().is_empty());
+        if !has_r2_endpoint && has_new_r2_credentials {
+            return Err(AppError::Ai(
+                "请先填写 R2 端点和存储桶，再保存访问凭据".into(),
+            ));
+        }
         let mut created = Vec::new();
         let mut replace =
             |previous: &str, changed: bool, value: Option<String>| -> AppResult<String> {
@@ -366,10 +492,20 @@ impl Database {
                     chat_key,
                 )?
             };
+            let (r2_access_ref, r2_secret_ref) = if has_r2_endpoint {
+                (
+                    replace(&old.r2_access_ref, false, r2_access_key_id)?,
+                    replace(&old.r2_secret_ref, false, r2_secret_access_key)?,
+                )
+            } else {
+                (String::new(), String::new())
+            };
             let saved = Saved {
                 settings,
                 key_ref,
                 chat_ref,
+                r2_access_ref,
+                r2_secret_ref,
             };
             let s = &saved.settings;
             conn.execute(
@@ -396,11 +532,55 @@ impl Database {
         for (prev, next) in [
             (&old.key_ref, &saved.key_ref),
             (&old.chat_ref, &saved.chat_ref),
+            (&old.r2_access_ref, &saved.r2_access_ref),
+            (&old.r2_secret_ref, &saved.r2_secret_ref),
         ] {
             if prev != next {
                 security::remove(prev)?;
             }
         }
         saved.public()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r2_configuration_requires_a_secure_root_endpoint_and_valid_bucket() {
+        let valid = Settings {
+            r2_endpoint: "https://account-id.r2.cloudflarestorage.com".into(),
+            r2_bucket: "mona-canvas-media".into(),
+            ..Settings::default()
+        };
+        assert!(valid.clone().validate().is_ok());
+
+        for (endpoint, bucket) in [
+            ("http://r2.example.com", "mona-canvas-media"),
+            ("https://r2.example.com/path", "mona-canvas-media"),
+            ("https://r2.example.com", "BadBucket"),
+            ("https://r2.example.com", "../private"),
+        ] {
+            let mut settings = Settings {
+                r2_endpoint: endpoint.into(),
+                r2_bucket: bucket.into(),
+                ..Settings::default()
+            };
+            assert!(settings.validate().is_err(), "{endpoint} / {bucket}");
+        }
+    }
+
+    #[test]
+    fn r2_signed_url_ttl_is_limited_to_s3_presign_range() {
+        for ttl in [359, 10_081] {
+            let mut settings = Settings {
+                r2_endpoint: "https://account-id.r2.cloudflarestorage.com".into(),
+                r2_bucket: "mona-canvas-media".into(),
+                r2_url_ttl_minutes: ttl,
+                ..Settings::default()
+            };
+            assert!(settings.validate().is_err(), "{ttl}");
+        }
     }
 }

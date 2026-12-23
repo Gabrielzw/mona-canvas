@@ -1,5 +1,5 @@
-Mona Canvas 0.2.3
+Mona Canvas 0.2.4
 
-- 新增受限 JSON 协议描述（`profile` 适配模式）与内置示例 `protocol-profiles/aihuw-v1.json`，支持在「设置 → 模型与 API」导入或编辑协议 JSON，仅允许相对路径、POST 提交、GET 轮询、白名单模板变量与 JSON Pointer 字段。
-- 新增「音频生成」节点（`audio`）及服务商音频默认模型配置，支持在画布中直接输入文本生成并播放音频产物。
-- 模型库与任务引擎适配 `audio` 类型，支持按协议配置完成提交、轮询与产物落盘。
+- 新增私有 Cloudflare R2 对象存储支持：在任务提交时上传参考素材并生成有时效的签名读取 URL，R2 凭据保存于系统凭据管理器，支持自定义端点、存储桶、区域与链接有效期。
+- 增强 AIHUW 协议支持：新增多线路选择（auto / mcmb / qqjy / xgxg / sjnw / zrst / ayou / xisi / daa）及请求标识透传。
+- 重设计「设置」页面与服务商配置面板，统一表单控件与信息层级，提升模型与存储配置体验。

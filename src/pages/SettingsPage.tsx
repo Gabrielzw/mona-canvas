@@ -1,19 +1,23 @@
 import {
   CheckCircle2,
+  ChevronRight,
   Database,
   FileText,
   FolderTree,
   Image as ImageIcon,
+  KeyRound,
   Monitor,
   Moon,
   RefreshCw,
+  ShieldCheck,
   Sun,
   Trash2,
   XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { ProviderCard } from "@/components/panels/ProviderCard";
+import { ProviderCard, type ProviderSummary } from "@/components/panels/ProviderCard";
+import { SettingsSwitch } from "@/components/panels/SettingsControls";
 import { UsageCard } from "@/components/panels/UsageCard";
 import { StorageManager } from "@/components/panels/StorageManager";
 import { usePreferences } from "@/stores/preview";
@@ -39,7 +43,16 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; description: string; ico
   { value: "system", label: "跟随系统", description: "随 Windows 外观切换", icon: Monitor },
 ];
 
+const sections = [
+  { id: "models", label: "模型与 API", description: "连接生成服务，同步模型，并为画布配置文本、图片、视频和音频的默认模型。", icon: KeyRound },
+  { id: "appearance", label: "外观偏好", description: "选择适合创作的界面主题，调整预览、快捷键和任务提醒。", icon: Sun },
+  { id: "storage", label: "本地存储与诊断", description: "管理工作空间、素材和缓存，检查桌面端的运行状态。", icon: Database },
+] as const;
+
 export function SettingsPage({ systemInfo, loading, error, onRefresh }: SettingsPageProps) {
+  const [section, setSection] = useState<(typeof sections)[number]["id"]>("models");
+  const [provider, setProvider] = useState<ProviderSummary>();
+  const current = sections.find(item => item.id === section)!;
   const theme = useSettingsStore((s) => s.theme);
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
   const setTheme = useSettingsStore((s) => s.setTheme);
@@ -75,41 +88,59 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
   };
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-8">
-      <div className="mx-auto flex max-w-4xl flex-col gap-5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
-              设置与环境诊断
-            </h1>
-            <p className="mt-1 text-xs text-muted-foreground">
-              管理生成模型、外观偏好和本地工作空间。
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-full"
-            onClick={onRefresh}
-            disabled={loading}
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-            刷新状态
+    <div className="mx-auto flex h-full max-w-[1320px] flex-col px-4 sm:px-7 lg:px-9">
+      <div className="flex min-h-13 shrink-0 flex-wrap items-center justify-between gap-2 border-b py-2 text-xs">
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <span>设置</span><ChevronRight className="size-3" aria-hidden="true" />
+          <span className="font-medium text-foreground">{current.label}</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-muted-foreground sm:inline-flex">
+            <ShieldCheck className="size-3.5 text-success" aria-hidden="true" /> Windows 凭据管理器
+          </span>
+          <Button variant="outline" size="sm" className="rounded-full text-xs" onClick={onRefresh} disabled={loading}>
+            <RefreshCw className={cn("size-3.5", loading && "motion-safe:animate-spin")} />刷新状态
           </Button>
         </div>
-
-        <UpdaterCard version={systemInfo?.appVersion} />
-        <ProviderCard />
-        {systemInfo && <UsageCard/>}
-        <PreviewPreferences />
-        {/* Theme card */}
+      </div>
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-x-7 md:grid-cols-[176px_minmax(0,1fr)] md:grid-rows-1 lg:grid-cols-[208px_minmax(0,1fr)]">
+        <aside className="space-y-5 overflow-auto py-3 md:py-7">
+          <nav aria-label="设置分组" className="flex gap-1 md:flex-col">
+            <div className="mb-1 hidden px-3 text-xs font-medium text-muted-foreground md:block">设置分组</div>
+            {sections.map(({ id, label, icon: Icon }) => (
+              <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}
+                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-transparent px-2 text-left text-xs font-medium text-muted-foreground
+                  hover:bg-accent hover:text-foreground aria-[current=page]:border-border-strong aria-[current=page]:bg-card aria-[current=page]:text-foreground md:px-3 md:text-[13px]">
+                <Icon className="size-4 shrink-0" aria-hidden="true" />{label}
+                {id === "models" && !!provider?.models && <span className="ml-auto hidden rounded-full bg-muted px-1.5 font-mono text-[11px] tabular-nums md:inline">{provider.models}</span>}
+              </button>
+            ))}
+          </nav>
+          <dl className="hidden space-y-3 rounded-2xl border bg-card p-3.5 text-xs md:block">
+            <SummaryRow label="当前版本" value={systemInfo ? `v${systemInfo.appVersion}` : "—"} />
+            <SummaryRow label="服务商" value={provider?.name ?? "—"} />
+            <SummaryRow label="主站密钥" value={provider ? (provider.hasKey ? "已保存" : "未配置") : "—"} ok={provider?.hasKey} />
+            <SummaryRow label="SQLite" value={systemInfo ? `schema v${systemInfo.db.schemaVersion}` : "—"} />
+          </dl>
+        </aside>
+        <div className="min-w-0 overflow-y-auto py-4 pr-1 md:py-7 md:pr-3" key="settings-content">
+          <section aria-labelledby="settings-heading" className="mb-5">
+            <h1 id="settings-heading" className="font-display text-2xl font-semibold tracking-tight md:text-[28px]">{current.label}</h1>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{current.description}</p>
+          </section>
+          <div hidden={section !== "models"} className={cn(section === "models" && "flex flex-col gap-4")}>
+            <UpdaterCard version={systemInfo?.appVersion} />
+            <ProviderCard onSummary={setProvider} />
+            {section === "models" && systemInfo && <UsageCard />}
+          </div>
+          {section === "appearance" && <div className="flex flex-col gap-4">
         <Card className="rounded-2xl border-border bg-card shadow-none">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div>
                 <CardTitle className="font-display text-base">外观主题</CardTitle>
                 <CardDescription className="text-xs">
-                  首次启动默认深色模式，支持通过右上角或此处切换。
+                  立即应用到整个工作台。
                 </CardDescription>
               </div>
               <Badge variant="secondary" className="rounded-full font-mono text-[11px]">
@@ -124,25 +155,33 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
                 <button
                   key={value}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => void setTheme(value)}
                   className={cn(
-                    "flex flex-col items-start gap-2 rounded-lg border p-3.5 text-left transition-colors",
+                    "relative flex cursor-pointer flex-col items-start gap-3 rounded-lg border p-3 text-left transition-colors",
                     selected
                       ? "border-primary bg-accent text-foreground"
                       : "border-border bg-background/50 text-muted-foreground hover:border-border-strong hover:text-foreground",
                   )}
                 >
-                  <Icon className="size-4" />
-                  <div>
-                    <div className="text-xs font-medium text-foreground">{label}</div>
-                    <div className="text-[11px] text-muted-foreground">{description}</div>
+                  <ThemePreview value={value} />
+                  <div className="flex items-center gap-2">
+                    <Icon className="size-4 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium">{label}</div>
+                      <div className="text-xs text-muted-foreground">{description}</div>
+                    </div>
+                    {selected && <CheckCircle2 className="absolute top-2 right-2 size-4 rounded-full bg-card text-success" aria-label="当前选择" />}
                   </div>
                 </button>
               );
             })}
           </CardContent>
         </Card>
+        <PreviewPreferences />
+        </div>}
 
+        {section === "storage" && <div className="flex flex-col gap-4">
         {error && (
           <div className="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
             获取桌面端系统信息失败：{error}
@@ -305,9 +344,38 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
             )}
           </CardContent>
         </Card>
+        </div>}
+        </div>
       </div>
     </div>
   );
+}
+
+function SummaryRow({ label, value, ok }: { label: string; value: string; ok?: boolean }) {
+  return <div className="flex items-center justify-between gap-2">
+    <dt className="shrink-0 text-muted-foreground">{label}</dt>
+    <dd className={cn("truncate font-mono text-[11px] tabular-nums", ok && "text-success")} title={value}>{value}</dd>
+  </div>;
+}
+
+function ThemePreview({ value }: { value: ThemeMode }) {
+  const preview = (dark: boolean) => (
+    <span className={cn(dark ? "dark" : "", "flex min-w-0 flex-1")} data-theme-preview={dark ? "dark" : "light"}>
+      <span className="flex flex-1 items-stretch gap-1.5 bg-background p-2 text-foreground">
+        <span className="flex w-1/4 flex-col gap-1 rounded-sm bg-card p-1.5">
+          <span className="h-1 w-3/4 rounded-full bg-foreground/30" />
+          <span className="h-1 w-1/2 rounded-full bg-foreground/15" />
+        </span>
+        <span className="flex flex-1 flex-col gap-1.5 rounded-sm border bg-card p-2">
+          <span className="h-1 w-2/5 rounded-full bg-foreground/30" />
+          <span className="flex flex-1 gap-1.5"><span className="flex-1 rounded-sm bg-accent" /><span className="w-1/3 rounded-sm bg-accent" /></span>
+        </span>
+      </span>
+    </span>
+  );
+  return <span aria-hidden="true" className="flex h-20 w-full overflow-hidden rounded-lg border border-border-strong">
+    {value !== "light" && preview(true)}{value !== "dark" && preview(false)}
+  </span>;
 }
 
 function PreviewPreferences() {
@@ -317,12 +385,13 @@ function PreviewPreferences() {
       <CardTitle className="font-display text-base">快捷键、预览与任务提醒</CardTitle>
       <CardDescription className="text-xs">双击打开预览 · ← / → 切换版本 · Esc 退出 · Ctrl + S 保存 · Ctrl + F 搜索 · Ctrl + G 分组</CardDescription>
     </CardHeader>
-    <CardContent className="grid grid-cols-2 gap-3 text-xs">
+    <CardContent className="grid gap-2 text-xs lg:grid-cols-2">
       {([["generateShortcut","Ctrl + Enter 生成 · 加 Shift 运行下游"],["toolShortcuts","V 选择 · H / 空格平移 · Shift + F 适配"],["hoverVideo", "悬停时静音预览视频"], ["merge", "同一批任务合并提醒"], ["sound", "任务结束提示音"], ["desktop", "Windows 桌面通知"]] as const)
-        .map(([key,label]) => <label key={key} className="flex items-center justify-between rounded-lg border p-3">
-          {label}<input className="accent-primary" type="checkbox" checked={preferences[key]}
-            onChange={e => usePreferences.setState({ [key]: e.target.checked })} />
-        </label>)}
+        .map(([key,label]) => <div key={key} className="rounded-lg border p-3">
+          <SettingsSwitch checked={preferences[key]} onChange={checked => usePreferences.setState({ [key]: checked })}>
+            {label}
+          </SettingsSwitch>
+        </div>)}
     </CardContent>
   </Card>;
 }

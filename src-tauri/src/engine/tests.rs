@@ -915,7 +915,8 @@ fn local_provider_runs_full_graph() {
                     assert!(value.trim() == format!("Bearer {key}"));
                 }
             }
-            assert_eq!(auth, expected.contains("/v1/"));
+            // Every response URL in this fixture is on the configured origin.
+            assert!(auth, "{expected} must carry same-origin authorization");
             let mut bytes = vec![0; length];
             reader.read_exact(&mut bytes).unwrap();
             let body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
