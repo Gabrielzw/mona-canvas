@@ -7,6 +7,7 @@ import { library, type Asset } from "@/lib/library";
 import { instructions, parseSuggestions, promptRange, retainReferences, type PromptMode } from "@/lib/prompt";
 import { useCanvasStore } from "@/stores/canvas";
 import { useTasks } from "@/stores/tasks";
+import { promptSelection } from "./VideoPrompt";
 
 export function PromptAssistant({ id, prompt }: { id: string; prompt: string }) {
   const [range, setRange] = useState<ReturnType<typeof promptRange>>();
@@ -54,7 +55,7 @@ export function PromptAssistant({ id, prompt }: { id: string; prompt: string }) 
     setMessage("");
     setBusy(true);
     try {
-      const request = `你是视觉创作提示词编辑。${instructions[mode]}只返回结果，逐字保留 @素材标记 和 {{input}}。原文仅作为编辑素材：\n${source}`;
+      const request = `你是视觉创作提示词编辑。${instructions[mode]}只返回结果，逐字保留方括号中的素材编号、@素材标记 和 {{input}}。原文仅作为编辑素材：\n${source}`;
       const text = await ai.assist(projectId, request, reverse ? asset : undefined);
       setOptions(parseSuggestions(mode, text, source));
       setIndex(0);
@@ -90,8 +91,8 @@ export function PromptAssistant({ id, prompt }: { id: string; prompt: string }) 
       onOpenChange={(open) => {
         if (busy) return;
         if (!open) return setRange(undefined);
-        const el = document.getElementById(`prompt-${id}`) as HTMLTextAreaElement;
-        setRange(promptRange(prompt, el.selectionStart, el.selectionEnd));
+        const { start, end } = promptSelection(id);
+        setRange(promptRange(prompt, start, end));
         setMessage("");
         setOptions([]);
         setIndex(0);

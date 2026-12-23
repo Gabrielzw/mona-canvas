@@ -4,6 +4,7 @@ import { views, type cardReferences } from "@/lib/cards";
 import { useCanvasStore } from "@/stores/canvas";
 import { useTasks } from "@/stores/tasks";
 import { Picker, type Generator } from "./Parameters";
+import { promptSelection } from "./VideoPrompt";
 
 export function CardMentions({ id, data, refs, warning }: Generator & ReturnType<typeof cardReferences>) {
   const cards = useTasks((s) => s.cards);
@@ -31,18 +32,15 @@ export function CardMentions({ id, data, refs, warning }: Generator & ReturnType
                 className="node-choice"
                 key={c.id}
                 onClick={() => {
-                  const el = document.getElementById(`prompt-${id}`) as HTMLTextAreaElement;
-                  const before = data.prompt.slice(0, el.selectionStart).replace(/@$/, "");
+                  const selection = promptSelection(id);
+                  const before = data.prompt.slice(0, selection.start).replace(/@$/, "");
                   const start = `${before}@${c.name} `;
                   state().updateNodeData(
                     id,
-                    { prompt: start + data.prompt.slice(el.selectionEnd) },
+                    { prompt: start + data.prompt.slice(selection.end) },
                     { recordHistory: true },
                   );
-                  requestAnimationFrame(() => {
-                    el.focus();
-                    el.setSelectionRange(start.length, start.length);
-                  });
+                  requestAnimationFrame(() => selection.focusAt(start.length));
                 }}
               >
                 {thumb(c.images.find(Boolean))}

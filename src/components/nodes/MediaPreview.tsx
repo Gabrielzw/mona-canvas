@@ -3,7 +3,7 @@ import { Download, Expand, Heart, Image, Play, RefreshCw, Square, SquarePlay, Up
 import { motion, useReducedMotion } from "framer-motion";
 import { useContext, useEffect, useState } from "react";
 import { SingleSelection, useMediaVisibility } from "@/hooks/useMediaVisibility";
-import { importMediaIntoExistingNode } from "@/lib/import-media";
+import { attachReference, importMediaIntoExistingNode } from "@/lib/import-media";
 import { pickMediaFiles, toAssetUrl } from "@/lib/ipc";
 import { createNode } from "@/lib/node-factory";
 import { formatBytes, formatDuration } from "@/lib/ports";
@@ -28,7 +28,7 @@ interface MediaProps {
   ratio?: number;
 }
 
-export function UploadButton({ id, kind, replace = false }: { id: string; kind: MediaKind; replace?: boolean }) {
+export function UploadButton({ id, kind, replace = false, reference = false }: { id: string; kind: MediaKind; replace?: boolean; reference?: boolean }) {
   const [busy, setBusy] = useState(false);
   const label = `${replace ? "替换" : "上传"}${{ image: "图片", video: "视频", audio: "音频" }[kind]}`;
   const pick = async () => {
@@ -37,11 +37,12 @@ export function UploadButton({ id, kind, replace = false }: { id: string; kind: 
     setBusy(true);
     try {
       const [path] = await pickMediaFiles(kind, false);
-      if (path) await importMediaIntoExistingNode(projectId, id, kind, path);
+      if (path && reference) await attachReference(projectId, id, undefined, [path]);
+      else if (path) await importMediaIntoExistingNode(projectId, id, kind, path);
     } catch (error) { showToast(String(error)); }
     finally { setBusy(false); }
   };
-  return <button className={`nodrag ${replace ? "media-replace" : "node-primary"}`} title={label} disabled={busy} onClick={pick}>
+  return <button className={`nodrag ${replace ? "media-replace" : "node-primary"}`} title={reference ? "上传视频作为参考素材，保留现有提示词和连线" : label} disabled={busy} onClick={pick}>
     {replace ? <RefreshCw size={12} /> : <Upload size={13} />}{busy ? "导入中…" : replace ? "替换" : label}
   </button>;
 }
@@ -62,9 +63,9 @@ export function EmptyMedia({ id, kind, input, ratio, canUpload = true }: {
   };
   return <div className="node-empty" style={{ aspectRatio: ratio || (image ? 1 : 16 / 9) }}>
     <Icon size={21} className="mb-1" />
-    <span>{!canUpload ? (image ? "使用提示词或参考图生成图片" : "使用下方提示词生成视频") : image ? "尝试上传图片，或下方技能" : "尝试上传或生成视频"}</span>
+    <span>{image ? (canUpload ? "尝试上传图片，或下方技能" : "使用提示词或参考图生成图片") : "尝试上传或生成视频"}</span>
     <div className="flex gap-2">
-      {canUpload && <UploadButton id={id} kind={kind} />}
+      {(canUpload || !image) && <UploadButton id={id} kind={kind} reference={!canUpload} />}
       <button className="node-primary nodrag" onClick={generate}>{image ? "生图技能" : "生成视频"}</button>
     </div>
   </div>;

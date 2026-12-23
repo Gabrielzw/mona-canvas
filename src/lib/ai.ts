@@ -77,7 +77,7 @@ export interface Output {
   id: string;
   assetId: string | null;
   prompt: string;
-  params: { locked?: boolean; providerId?:string; providerName?:string; template?: string; size?: string; count?: number; videoMode?: string; duration?: number; temperature?: number; frame?: "First" | "Last" | { At: number } };
+  params: { locked?: boolean; providerId?:string; providerName?:string; template?: string; promptBindings?: Record<string, string> | null; size?: string; count?: number; videoMode?: string; duration?: number; temperature?: number; frame?: "First" | "Last" | { At: number } };
   nodeId: string;
   filePath: string;
   thumbPath: string | null;

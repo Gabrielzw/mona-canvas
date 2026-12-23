@@ -5,6 +5,7 @@ import { bounds, groupMembers } from "./canvas-geometry";
 import { CURRENT_CANVAS_SCHEMA_VERSION } from "./canvas-schema";
 import { createMediaNode, createNode } from "./node-factory";
 import { validateConnection } from "./ports";
+import { promptTokens } from "./video-references";
 
 export interface TemplateInfo {
   name: string;
@@ -19,7 +20,8 @@ export interface TemplateSummary extends TemplateInfo {
   warning?: string;
 }
 type PortableData = {
-  [key: string]: string | AiNodeData["cardUses"];
+  [key: string]: string | AiNodeData["cardUses"] | Record<string, number>;
+  promptBindings?: Record<string, number>;
   providerId?: string;
   cardUses?: AiNodeData["cardUses"];
   color?: string;
@@ -56,6 +58,13 @@ export function portableGraph(nodes: MonaNode[], edges: MonaEdge[], selected: bo
         if (n.data.cardUses) data.cardUses = cardOptions(n.data.cardUses);
       }
       if (n.type === "group" && n.data.color) data.color = n.data.color;
+      if (n.type === "video" && n.data.promptBindings) {
+        const uses = n.data.promptBindings;
+        data.promptBindings = Object.fromEntries(promptTokens(n.data.prompt).flatMap(({ key }) => {
+          const index = indices.get(uses[key]);
+          return index === undefined ? [] : [[key, index]];
+        }));
+      }
       if (n.type === "image" && n.data.count) data.count = String(n.data.count);
       const resizable = n.type === "group" || n.type === "note" || n.type === "text";
       return { type: n.type!, ...n.position, data, width: bounds(n).width,
@@ -91,6 +100,15 @@ export function instantiate(graph: Workflow, images: Record<number, ImportedMedi
     return node;
   });
   const edges: MonaEdge[] = [];
+  nodes.forEach((node, i) => {
+    const uses = graph.nodes[i].data.promptBindings;
+    if (node.type === "video" && uses) {
+      node.data.promptBindings = Object.fromEntries(promptTokens(node.data.prompt).flatMap(({ key }) => {
+        const source = nodes[uses[key]];
+        return source ? [[key, source.id]] : [];
+      }));
+    }
+  });
   for (const link of graph.edges) {
     const source = nodes[link.source]?.id;
     const target = nodes[link.target]?.id;

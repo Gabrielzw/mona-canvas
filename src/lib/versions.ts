@@ -22,7 +22,7 @@ export function restoreParams(o: Output) {
     : { providerId:p.providerId??"primary", model: o.model, prompt: p.template ?? o.prompt,
       ...(node.type === "llm" ? { temperature: String(p.temperature ?? 0.7) } : { size: p.size ?? "" }),
       ...(node.type === "image" ? { count: p.count ?? 1 } : {}),
-      ...(node.type === "video" ? { duration: String(p.duration ?? 5) } : {}) };
+      ...(node.type === "video" ? { duration: String(p.duration ?? 5), promptBindings: p.promptBindings ?? undefined } : {}) };
   state.updateNodeData(o.nodeId, patch, { recordHistory: true });
   state.showToast("已恢复编辑参数，未运行任务");
 }

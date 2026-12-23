@@ -709,6 +709,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     });
 
     for (const node of pastedNodes) {
+      if (node.type === "video" && node.data.promptBindings) {
+        node.data.promptBindings = Object.fromEntries(Object.entries(node.data.promptBindings)
+          .flatMap(([key, source]) => idMap.has(source) ? [[key, idMap.get(source)!]] : []));
+      }
       if (node.type !== "group") continue;
       delete node.data.storyRowId;
       if (node.data.members) node.data.members = node.data.members.flatMap(id => idMap.get(id) ?? []);

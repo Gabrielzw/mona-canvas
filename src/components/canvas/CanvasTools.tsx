@@ -23,7 +23,7 @@ export function CanvasTools() {
         e.preventDefault();
         setOpen(true);
       }
-      if (e.key.toLowerCase() === "g" && !(e.target instanceof Element && e.target.closest("input,textarea"))) {
+      if (e.key.toLowerCase() === "g" && !(e.target instanceof Element && e.target.closest("input,textarea,[contenteditable=true]"))) {
         e.preventDefault();
         state().groupSelection();
       }

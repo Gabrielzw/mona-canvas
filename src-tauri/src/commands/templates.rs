@@ -49,6 +49,12 @@ struct PortableNode {
 #[derive(Serialize, Deserialize)]
 struct PortableData {
     #[serde(
+        rename = "promptBindings",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    prompt_bindings: BTreeMap<String, usize>,
+    #[serde(
         rename = "cardUses",
         default,
         skip_serializing_if = "BTreeMap::is_empty"
@@ -123,7 +129,20 @@ impl Workflow {
         clean(&mut self.name);
         clean(&mut self.description);
         clean(&mut self.recommended);
+        let token = Regex::new(r"^(image|audio|video)[1-9][0-9]*$").unwrap();
+        let size = self.nodes.len();
         for node in &mut self.nodes {
+            if node.kind != "video" {
+                node.data.prompt_bindings.clear();
+            }
+            if node
+                .data
+                .prompt_bindings
+                .iter()
+                .any(|(key, index)| !token.is_match(key) || *index >= size)
+            {
+                return Err(invalid("模板素材匹配无效"));
+            }
             if node.x.abs() > 1e7
                 || node.y.abs() > 1e7
                 || [node.width, node.height]
@@ -602,7 +621,7 @@ mod tests {
             "schema_version":1,"name":"测试","description":"密钥 sk-dummydummy","recommended":"16:9",
             "nodes":[
                 {"type":"imageInput","x":0,"y":0,"data":{"title":"图","filePath":item.file_path,"assetId":item.asset_id}},
-                {"type":"video","x":300,"y":0,"data":{"apiKey":"hidden","prompt":"向前\nAPI_KEY=forbidden\nD:\\private\\a.jpg"}},
+                {"type":"video","x":300,"y":0,"data":{"apiKey":"hidden","prompt":"[image1] 向前\nAPI_KEY=forbidden\nD:\\private\\a.jpg","promptBindings":{"image1":2}}},
                 {"type":"imageInput","x":0,"y":500,"data":{"title":"图二"}},
                 {"type":"audioInput","x":0,"y":700,"data":{"title":"节奏","assetId":"private"}},
                 {"type":"videoInput","x":0,"y":900,"data":{"title":"动作","filePath":"private"}}
@@ -634,6 +653,7 @@ mod tests {
             assert!(!raw.contains(forbidden));
         }
         let mut restored = read(&dest, &db).unwrap();
+        assert_eq!(restored.nodes[1].data.prompt_bindings["image1"], 2);
         restored.images.insert(2, "broken".into());
         assert!(unpack(&paths, &db, &b, &mut restored).is_err());
         assert!(db.list_project_assets(&b).unwrap().is_empty());

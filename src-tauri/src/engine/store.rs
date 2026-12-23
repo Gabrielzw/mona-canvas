@@ -554,7 +554,9 @@ impl Database {
             .map_or(1, |b| b.count);
         let snapshot = serde_json::json!({
             "fingerprint":job.fingerprint(count),
-            "model":job.model,"providerId":job.settings.id,"providerName":job.settings.name, "template":template, "temperature":job.temperature,
+            "model":job.model,"providerId":job.settings.id,"providerName":job.settings.name, "temperature":job.temperature,
+            "template":job.bound_prompt.as_ref().map_or(template, |p| p.template.as_str()),
+            "promptBindings":job.bound_prompt.as_ref().map(|p| &p.bindings),
             "duration":job.duration, "size":job.size, "count":count,
             "videoMode":(job.kind==Kind::Video).then_some(mode),
             "frame":job.frame.as_ref().map(|(_,mode)|mode)

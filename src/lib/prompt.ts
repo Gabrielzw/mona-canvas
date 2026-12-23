@@ -1,3 +1,5 @@
+import { bracketToken } from "./video-references";
+
 export const instructions = {
   润色: "润色语言，使描述准确、流畅，保留原意。",
   补细节: "补充主体外观、环境质感、空间与光影细节。",
@@ -9,7 +11,10 @@ export const instructions = {
   参考图反推: "观察图片，以人物（或主体）、构图、光线、画风四个小标题分段写出可复现画面的中文提示词。",
 };
 export type PromptMode = keyof typeof instructions;
-const tokens = /@(?:Image|Video|Audio)\d+|\{\{\s*input\s*\}\}|@[\p{L}\p{N}_-]+/gu;
+const tokens = new RegExp([
+  bracketToken.source,
+  /@(?:Image|Video|Audio)\d+|\{\{\s*input\s*\}\}|@[\p{L}\p{N}_-]+/u.source,
+].join("|"), "giu");
 
 export function promptRange(prompt: string, start: number, end: number) {
   if (start === end) return { start: 0, end: prompt.length };

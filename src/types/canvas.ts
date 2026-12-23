@@ -14,6 +14,8 @@ export interface FrameData extends Record<string, unknown> {
 
 export interface AiNodeData extends Record<string, unknown> {
   providerId?: string;
+  /** Lowercase bracket token (without brackets) -> connected source node ID. */
+  promptBindings?: Record<string, string>;
   cardUses?: Record<string, { image?: number; outfit?: string }>;
   count?: number;
   title: string;

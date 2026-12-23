@@ -31,7 +31,7 @@ export function Picker({ title, label, children }: { title: string; label: React
   );
 }
 
-export function Parameters({ id, type, data, frames }: Generator & { frames: boolean }) {
+export function Parameters({ id, type, data, frames, mode }: Generator & { frames: boolean; mode?: ReactNode }) {
   const state = useCanvasStore.getState;
   useDefaultModel(type);
   const site = useTasks((s) => s.sites.find((v) => v.id === (data.providerId || "primary")));
@@ -64,6 +64,7 @@ export function Parameters({ id, type, data, frames }: Generator & { frames: boo
       <Picker title="模型" label={`${site?.name ?? "服务商"} · ${model || "选择模型"}`}>
         <ModelPicker id={id} type={type} data={data} />
       </Picker>
+      {mode}
       {label && (
         <Picker
           title={video ? "视频参数" : type === "image" ? "图片参数" : "文本参数"}

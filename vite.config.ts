@@ -18,6 +18,7 @@ export default defineConfig({
         manualChunks: {
           flow: ["@xyflow/react"],
           motion: ["framer-motion"],
+          promptEditor: ["@codemirror/state", "@codemirror/view", "@codemirror/commands"],
         },
       },
     },

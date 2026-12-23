@@ -518,6 +518,47 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn video_bindings_follow_typed_sources_and_fail_closed_on_disconnect() {
+    let mut canvas = json!({"nodes":[
+        {"id":"a","type":"imageInput","data":{"assetId":"one"}},
+        {"id":"b","type":"imageInput","data":{"assetId":"two"}},
+        {"id":"c","type":"audioInput","data":{"assetId":"song"}},
+        {"id":"d","type":"videoInput","data":{"assetId":"clip"}},
+        {"id":"t","type":"text","data":{"text":"[image1]"}},
+        {"id":"v","type":"video","data":{"duration":"5",
+          "prompt":"{{input}} [Image1][audio1][video1]和[image1] [image12] @Image1",
+          "promptBindings":{"image1":"b","audio1":"c","video1":"d"}}}
+    ],"edges":[
+        {"source":"a","target":"v","targetHandle":"reference"},
+        {"source":"c","target":"v","targetHandle":"referenceAudio"},
+        {"source":"b","target":"v","targetHandle":"reference"},
+        {"source":"d","target":"v","targetHandle":"referenceVideo"},
+        {"source":"t","target":"v","targetHandle":"in"}
+    ]});
+    let plan = |v: &Value| graph::plan(&v.to_string(), "v", false, &Settings::default(), &[]);
+    let render = |v: &Value| {
+        plan(v).unwrap()[0]
+            .job
+            .prompt
+            .render(&|_| unreachable!())
+            .unwrap()
+    };
+    assert_eq!(
+        render(&canvas),
+        "[image1] @Image2@Audio1@Video1和@Image2 [image12] @Image1"
+    );
+    canvas["edges"].as_array_mut().unwrap().remove(0);
+    assert_eq!(
+        render(&canvas),
+        "[image1] @Image1@Audio1@Video1和@Image1 [image12] @Image1"
+    );
+    canvas["nodes"][5]["data"]["promptBindings"]["image1"] = json!("c");
+    assert!(plan(&canvas).is_err());
+    canvas["nodes"][5]["data"]["promptBindings"]["image1"] = json!("a");
+    assert!(plan(&canvas).is_err());
+}
+
+#[test]
 fn video_references_validate_sources_exclusivity_and_old_snapshots() {
     let mut canvas = json!({"nodes":[
         {"id":"img","type":"imageInput","data":{"assetId":"i"}},
@@ -886,7 +927,7 @@ fn local_provider_runs_full_graph() {
                     assert_eq!(bytes, png.get_ref().as_slice());
                     json!({"url":format!("{base}/input")})
                 }
-                "POST /v1/videos" if body["prompt"] == "混合参考" => {
+                "POST /v1/videos" if body["prompt"] == "混合参考 @Image1 @Audio1 @Video1" => {
                     assert_eq!(body["extra_images"], json!([format!("{base}/input")]));
                     assert_eq!(body["extra_videos"], json!([format!("{base}/clip")]));
                     assert_eq!(body["extra_audios"], json!([format!("{base}/music")]));
@@ -953,7 +994,10 @@ fn local_provider_runs_full_graph() {
     canvas["nodes"][1]["data"]["cardUses"] = json!({(card.id):{"outfit":"雨衣"}});
     canvas["nodes"].as_array_mut().unwrap().extend([
         json!({"id":"audio","type":"audioInput","data":{"assetId":asset.asset_id}}),
-        json!({"id":"remix","type":"video","data":{"prompt":"混合参考","duration":"6"}}),
+        json!({"id":"remix","type":"video","data":{
+            "prompt":"混合参考 [image2] [audio1] [video1]","duration":"6",
+            "promptBindings":{"image2":"image","audio1":"audio","video1":"video"}
+        }}),
     ]);
     canvas["edges"].as_array_mut().unwrap().extend([
         json!({"source":"image","target":"remix","targetHandle":"reference"}),
@@ -1004,6 +1048,12 @@ fn local_provider_runs_full_graph() {
     server.join().unwrap();
     let outputs = db.outputs(&f.project).unwrap();
     assert_eq!(outputs.len(), 4);
+    let remix = outputs.iter().find(|o| o.node_id == "remix").unwrap();
+    assert_eq!(
+        remix.params["template"],
+        "混合参考 [image2] [audio1] [video1]"
+    );
+    assert_eq!(remix.params["promptBindings"]["image2"], "image");
     assert!(outputs
         .iter()
         .all(|o| std::path::Path::new(&o.file_path).is_file() && o.active));

@@ -32,7 +32,64 @@ struct Edge {
     source_handle: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub struct BoundPrompt {
+    pub template: String,
+    pub bindings: HashMap<String, String>,
+}
+
 impl Node {
+    // Resolve only this node's own template. Upstream text and card descriptions
+    // must not inherit the video's local placeholder bindings.
+    fn bind_media(
+        &self,
+        prompt: &mut Text,
+        labels: &HashMap<&str, (MediaKind, String)>,
+    ) -> AppResult<Option<BoundPrompt>> {
+        let Some(bindings) = self.data["promptBindings"].as_object() else {
+            return Ok(None);
+        };
+        let Text::Template(template, _) = prompt else {
+            return Ok(None);
+        };
+        static TOKEN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i-u)\[(image|audio|video)([1-9][0-9]*)\]").unwrap()
+        });
+        let mut result = String::new();
+        let mut used = HashMap::new();
+        let mut start = 0;
+        for token in TOKEN.captures_iter(template) {
+            let kind = token[1].to_ascii_lowercase();
+            let key = format!("{}{}", kind, &token[2]);
+            let Some(source) = bindings.get(&key) else {
+                continue;
+            };
+            let (id, (_, label)) = source
+                .as_str()
+                .and_then(|id| labels.get_key_value(id))
+                .filter(|(_, (media, _))| media.name() == kind)
+                .ok_or_else(|| {
+                    AppError::Ai(format!(
+                        "「{}」的 [{key}] 连线已失效，请重新匹配素材",
+                        self.string("title")
+                    ))
+                })?;
+            used.insert(key, (*id).to_owned());
+            let span = token.get(0).unwrap();
+            result.push_str(&template[start..span.start()]);
+            result.push_str(label);
+            start = span.end();
+        }
+        if used.is_empty() {
+            return Ok(None);
+        }
+        result.push_str(&template[start..]);
+        Ok(Some(BoundPrompt {
+            template: std::mem::replace(template, result),
+            bindings: used,
+        }))
+    }
+
     fn kind(&self) -> Option<Kind> {
         match self.ty.as_str() {
             "llm" => Some(Kind::Llm),
@@ -109,6 +166,8 @@ pub struct Job {
     pub model: String,
     pub title: String,
     pub prompt: Text,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_prompt: Option<BoundPrompt>,
     #[serde(default)]
     pub card_context: String,
     pub temperature: f64,
@@ -357,12 +416,9 @@ fn fingerprints(
             continue;
         };
         planner.remaining = 4096;
-        let Ok(mut job) = planner.job(node, kind, settings) else {
+        let Ok(job) = planner.job(node, kind, settings, cards) else {
             continue;
         };
-        if job.bind_cards(node, cards).is_err() {
-            continue;
-        }
         let count = if node.ty == "image" {
             node.data["count"].as_u64().unwrap_or(1) as u8
         } else {
@@ -544,7 +600,7 @@ impl<'a> Planner<'a> {
         Ok(MediaSource::Asset(asset.into()))
     }
 
-    fn job(&mut self, node: &Node, kind: Kind, s: &Settings) -> AppResult<Job> {
+    fn job(&mut self, node: &Node, kind: Kind, s: &Settings, cards: &[Card]) -> AppResult<Job> {
         let invalid = |msg: &str| AppError::Ai(format!("「{}」{msg}", node.string("title")));
         if node.ty == "frame" {
             let edges = self
@@ -586,6 +642,7 @@ impl<'a> Planner<'a> {
                 model: "FFmpeg".into(),
                 title: node.string("title").into(),
                 prompt: Text::Template(String::new(), vec![]),
+                bound_prompt: None,
                 card_context: String::new(),
                 temperature: 0.,
                 size: String::new(),
@@ -615,6 +672,8 @@ impl<'a> Planner<'a> {
         }
         let mut reference = None;
         let mut references = Vec::new();
+        let mut labels = HashMap::new();
+        let mut counts = HashMap::new();
         let mut seen = HashSet::new();
         let mut first = None;
         let mut last = None;
@@ -632,6 +691,14 @@ impl<'a> Planner<'a> {
                         return Err(invalid("参考素材重复连线"));
                     }
                     references.push((media, self.media(src)?));
+                    let name = match media {
+                        MediaKind::Image => "Image",
+                        MediaKind::Audio => "Audio",
+                        MediaKind::Video => "Video",
+                    };
+                    let index = counts.entry(name).or_insert(0);
+                    *index += 1;
+                    labels.insert(src.id.as_str(), (media, format!("@{name}{index}")));
                     continue;
                 }
             }
@@ -692,7 +759,7 @@ impl<'a> Planner<'a> {
         if kind == Kind::Llm && !(0.0..=2.0).contains(&temperature) {
             return Err(invalid("温度范围为 0–2"));
         }
-        Ok(Job {
+        let mut job = Job {
             usage_id: None,
             submitted_charge: None,
             retry_of: None,
@@ -703,6 +770,7 @@ impl<'a> Planner<'a> {
             model: model.into(),
             title: node.string("title").into(),
             prompt,
+            bound_prompt: None,
             card_context: String::new(),
             temperature,
             size: size.into(),
@@ -712,7 +780,12 @@ impl<'a> Planner<'a> {
             first,
             last,
             dependencies: std::mem::take(&mut self.dependencies),
-        })
+        };
+        job.bind_cards(node, cards)?;
+        if kind == Kind::Video {
+            job.bound_prompt = node.bind_media(&mut job.prompt, &labels)?;
+        }
+        Ok(job)
     }
 }
 
@@ -811,8 +884,7 @@ pub fn plan_sites(
                 .iter()
                 .find(|s| s.id == site)
                 .ok_or_else(|| AppError::Ai("服务商不存在，请重新选择".into()))?;
-            let mut job = planner.job(node, node.kind().unwrap(), settings)?;
-            job.bind_cards(node, cards)?;
+            let mut job = planner.job(node, node.kind().unwrap(), settings, cards)?;
             job.settings.models.clear();
             job.settings.chat_models.clear();
             job.settings.favorites.clear();

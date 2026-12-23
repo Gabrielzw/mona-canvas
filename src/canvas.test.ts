@@ -14,6 +14,7 @@ import { useCanvasStore } from "@/stores/canvas";
 import { editedNodes } from "@/lib/image-edit";
 import { groupMembers } from "@/lib/canvas-geometry";
 import { promptRange, parseSuggestions } from "@/lib/prompt";
+import { matchPrompt, promptTokens, videoReferences } from "@/lib/video-references";
 import { NODE_PORTS } from "@/lib/ports";
 import type { ImportedMedia, MonaNode, ProjectDetail } from "@/types/canvas";
 
@@ -38,6 +39,57 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("groups bracket tokens, preserves selection boundaries and ignores non-media text", () => {
+  const prompt = "【场景】[Image1][audio12][video3]和[image1] [audio0] [image] [video-1] @Image1";
+  expect(promptTokens(prompt)).toEqual([
+    { key: "image1", kind: "image", index: 1, count: 2 },
+    { key: "audio12", kind: "audio", index: 12, count: 1 },
+    { key: "video3", kind: "video", index: 3, count: 1 },
+  ]);
+  const { start, end } = promptRange(prompt, 6, 8);
+  expect(prompt.slice(start, end)).toBe("[Image1]");
+  expect(parseSuggestions("润色", "[image1]海边", "[image1]和[image1]")).toEqual(["[image1] [image1]海边"]);
+});
+
+it("matches by type and source, excluding text, frame ports and disconnected bindings", () => {
+  const nodes = (["imageInput", "audioInput", "videoInput", "image", "text", "frame"] as const)
+    .map(type => createNode(type, pos));
+  const edges = ["reference", "referenceAudio", "referenceVideo", "reference", "in", "first"]
+    .map((targetHandle, i) => ({ id: String(i), source: nodes[i].id, target: "v", targetHandle }));
+  const refs = videoReferences(edges, nodes, new Map());
+  expect(refs.map(r => r.label)).toEqual(["@Image1", "@Audio1", "@Video1", "@Image2"]);
+  const matches = matchPrompt("[image2][audio1][video1][image3]", refs);
+  expect(matches.map(m => m.suggested?.label)).toEqual(["@Image2", "@Audio1", "@Video1", undefined]);
+  expect(matches[0].options).toEqual([refs[0], refs[3]]);
+  const bindings = { image1: nodes[3].id, audio1: nodes[0].id };
+  const [chosen, wrongType] = matchPrompt("[image1][audio1]", refs, bindings);
+  expect(chosen.bound).toBe(refs[3]);
+  expect(wrongType.broken).toBe(true);
+  expect(matchPrompt("[image1]", refs.slice(0, 3), bindings)[0]).toMatchObject({ broken: true, suggested: undefined });
+});
+
+it("keeps matched sources through history, canvas storage, duplication and template round trips", () => {
+  const input = createNode("imageInput", pos);
+  const node = createNode("video", pos);
+  node.data.prompt = "[image1]";
+  load("a", [input, node]);
+  state().onConnect({ source: input.id, target: node.id, sourceHandle: "out", targetHandle: "reference" });
+  state().updateNodeData(node.id, { promptBindings: { image1: input.id } }, { recordHistory: true });
+  state().undo();
+  expect(state().nodes[1].data.promptBindings).toBeUndefined();
+  state().redo();
+  const doc = parseCanvasJson(serializeCanvasJson(state().nodes, state().edges));
+  expect(doc.nodes[1].data.promptBindings).toEqual({ image1: input.id });
+  state().selectAll();
+  state().duplicateSelected();
+  expect(state().nodes[3].data.promptBindings).toEqual({ image1: state().nodes[2].id });
+  const { graph } = portableGraph(doc.nodes, doc.edges, false, false, { name: "模板", description: "", recommended: "" });
+  expect(graph.nodes[1].data.promptBindings).toEqual({ image1: 0 });
+  expect(JSON.stringify(graph)).not.toContain(input.id);
+  const restored = instantiate(graph, {});
+  expect(restored.nodes[1].data.promptBindings).toEqual({ image1: restored.nodes[0].id });
 });
 
 it("splits a board, connects a tile to a video and copies only its group with remapped links", () => {
