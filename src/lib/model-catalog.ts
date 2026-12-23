@@ -29,10 +29,11 @@ export function syncModels(site: ProviderSettings, probe: ModelProbe, chat: bool
   if (!models.length) throw Error("未发现可用模型，已保留原配置");
   const next = chat ? { ...site, chatModels: models, chatCatalog: probe.catalog }
     : { ...site, models, catalog: probe.catalog };
-  const kinds: AiKind[] = chat ? ["llm"] : site.chatUrl.trim() ? ["image", "video"] : ["image", "video", "llm"];
+  const kinds: AiKind[] = chat ? ["llm"] : site.chatUrl.trim() ? ["image", "video", "audio"] : ["image", "video", "audio", "llm"];
   for (const kind of kinds) {
     // Preserve custom defaults even if the server doesn't advertise them.
-    if (!site[kind].trim() || !acceptsModel(next, kind, site[kind].trim())) {
+    const current = site[kind]?.trim() ?? "";
+    if (!current || !acceptsModel(next, kind, current)) {
       const preferred = site.jik && !chat ? jikDefaults[kind] : undefined;
       next[kind] = preferred && models.includes(preferred) && probe.catalog[preferred]?.kind === kind
         ? preferred : models.find(id => probe.catalog[id]?.kind === kind) ?? "";

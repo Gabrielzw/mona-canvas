@@ -3,11 +3,11 @@ import { nodeLabels } from "@/lib/node-factory";
 import type { MonaNodeType } from "@/types/canvas";
 
 export const nodeIcons = {
-  text: Type, image: Image, video: SquarePlay, llm: Bot, frame: ScanLine,
+  text: Type, image: Image, video: SquarePlay, audio: Music2, llm: Bot, frame: ScanLine,
   imageInput: Image, videoInput: SquarePlay, audioInput: Music2, note: StickyNote, group: BoxSelect,
 };
 
-export const catalog = (["text", "image", "video", "audioInput", "frame", "llm", "note", "group"] as const).map(type => ({
+export const catalog = (["text", "image", "video", "audio", "audioInput", "frame", "llm", "note", "group"] as const).map(type => ({
   type, label: nodeLabels[type], icon: nodeIcons[type],
 }));
 

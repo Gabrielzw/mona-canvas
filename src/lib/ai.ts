@@ -45,7 +45,10 @@ export interface ProviderSettings {
   imageLimits: Record<string,number>;
   referenceLimits?: Record<string,number>;
   video: string;
+  audio: string;
   concurrency: number;
+  adapter: string;
+  protocolProfile?: string | null;
   jik: boolean;
   videoPath: string;
   pollPath: string;

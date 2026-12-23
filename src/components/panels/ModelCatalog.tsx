@@ -28,7 +28,7 @@ export function ModelCatalog({ site, edit }: {
   const shown = rows.filter(r => (active === "all" || active === r.kind) && modelMatches(r.id, r.info, query));
   const action = ({ kind, id, chat }: Row) => {
     if (kind === "unknown") return <span>可手动指定</span>;
-    if (kind === "audio" || kind === "other") return <span>暂无对应节点</span>;
+    if (kind === "other") return <span>暂无对应节点</span>;
     if ((kind === "llm" && !!site.chatUrl.trim()) !== chat) return <span>未使用此接口</span>;
     const selected = site[kind] === id;
     return <button type="button" disabled={selected} aria-pressed={selected} aria-label={"设为默认" + modelKinds[kind] + "模型 " + id}

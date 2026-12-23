@@ -9,6 +9,7 @@ export const nodeTypes = {
   llm: AiNode,
   image: AiNode,
   video: AiNode,
+  audio: AiNode,
   text: TextNode,
   imageInput: MediaInputNode,
   videoInput: MediaInputNode,

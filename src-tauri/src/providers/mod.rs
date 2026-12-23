@@ -1,5 +1,6 @@
 //! JIK and OpenAI-compatible protocols. No raw HTTP error bodies or signed URLs in logs.
 pub mod catalog;
+pub mod protocol;
 pub mod settings;
 use crate::config::{AppError, AppResult};
 use crate::media::MediaKind;
@@ -16,6 +17,7 @@ pub enum Kind {
     Llm,
     Image,
     Video,
+    Audio,
 }
 
 impl Kind {
@@ -24,6 +26,7 @@ impl Kind {
             Self::Llm => "llm",
             Self::Image => "image",
             Self::Video => "video",
+            Self::Audio => "audio",
         }
     }
 }
@@ -58,11 +61,23 @@ pub(crate) trait ImageProvider {
 pub(crate) trait VideoProvider {
     async fn video(&self, input: &Request) -> AppResult<Reply>;
 }
+pub(crate) trait AudioProvider {
+    async fn audio(&self, input: &Request) -> AppResult<Reply>;
+}
 pub struct Provider {
     charge: std::sync::Mutex<Option<(f64, String)>>,
     client: Client,
     settings: Settings,
     key: String,
+}
+
+fn profile_kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Llm => "llm",
+        Kind::Image => "image",
+        Kind::Video => "video",
+        Kind::Audio => "audio",
+    }
 }
 
 #[derive(Serialize)]
@@ -129,6 +144,153 @@ impl Provider {
             .get(format!("{}/{path}", self.settings.url(chat)))
             .bearer_auth(&self.key)
             .timeout(Duration::from_secs(30))
+    }
+
+    fn adapter(&self) -> &str {
+        self.settings.adapter.as_str()
+    }
+
+    fn profile_operation(&self, kind: Kind) -> AppResult<Option<protocol::Operation>> {
+        if self.adapter() != "profile" {
+            return Ok(None);
+        }
+        let raw = self
+            .settings
+            .protocol_profile
+            .as_deref()
+            .ok_or_else(|| AppError::Ai("请导入协议 JSON 文件".into()))?;
+        let profile: protocol::ProtocolProfile =
+            serde_json::from_str(raw).map_err(|_| AppError::Ai("协议 JSON 无法解析".into()))?;
+        profile.validate()?;
+        profile
+            .operations
+            .get(profile_kind(kind))
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| AppError::Ai(format!("导入的协议未配置 {} 操作", kind.name())))
+    }
+
+    fn request_vars(r: &Request) -> serde_json::Map<String, Value> {
+        let mut vars = serde_json::Map::new();
+        vars.insert("model".into(), json!(r.model));
+        vars.insert("prompt".into(), json!(r.prompt));
+        vars.insert("temperature".into(), json!(r.temperature));
+        vars.insert("size".into(), json!(r.size));
+        vars.insert("duration".into(), json!(r.duration));
+        vars.insert("reference".into(), json!(r.reference));
+        vars.insert("first".into(), json!(r.first));
+        vars.insert("last".into(), json!(r.last));
+        let references: Vec<Value> = r
+            .references
+            .iter()
+            .map(|(kind, url)| json!({"type":kind.name(),"url":url}))
+            .collect();
+        vars.insert("references".into(), Value::Array(references.clone()));
+
+        let mut media = Vec::new();
+        for (role, url) in [
+            ("reference_image", r.reference.as_ref()),
+            ("first_frame", r.first.as_ref()),
+            ("last_frame", r.last.as_ref()),
+        ] {
+            if let Some(url) = url {
+                media.push(json!({"type": role, "url": url}));
+            }
+        }
+        media.extend(references);
+        vars.insert("media".into(), Value::Array(media));
+        vars.insert(
+            "resolution".into(),
+            Value::String(resolution_for_model(&r.model).into()),
+        );
+        vars
+    }
+
+    async fn profile_submit(&self, kind: Kind, r: &Request) -> AppResult<Reply> {
+        let op = self
+            .profile_operation(kind)?
+            .expect("profile adapter has operation");
+        let vars = Self::request_vars(r);
+        let body = protocol::render(&op.body, &vars);
+        let value = self
+            .json(
+                self.client
+                    .post(format!("{}/{}", self.settings.url(false), op.submit_path))
+                    .bearer_auth(&self.key)
+                    .json(&body),
+            )
+            .await?;
+        self.capture_charge(&value);
+        self.parse_profile(kind, &op, &value, true)
+    }
+
+    fn parse_profile(
+        &self,
+        kind: Kind,
+        op: &protocol::Operation,
+        value: &Value,
+        submitting: bool,
+    ) -> AppResult<Reply> {
+        self.capture_charge(value);
+        if let Some(status) = op
+            .status
+            .as_deref()
+            .and_then(|p| field(value, p))
+            .map(str::to_ascii_lowercase)
+        {
+            if matches!(
+                status.as_str(),
+                "failed" | "failure" | "error" | "cancelled" | "canceled" | "expired"
+            ) {
+                return Ok(Reply::Rejected(
+                    field(value, "/error/message")
+                        .unwrap_or("服务商任务失败")
+                        .chars()
+                        .take(240)
+                        .collect(),
+                ));
+            }
+            if matches!(
+                status.as_str(),
+                "pending" | "queued" | "processing" | "running" | "in_progress" | "submitted"
+            ) {
+                return Ok(Reply::Waiting(
+                    value
+                        .pointer("/progress")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u8::try_from(n).ok()),
+                ));
+            }
+        }
+        if let Some(path) = op.result_url.as_deref().and_then(|p| field(value, p)) {
+            return Ok(Reply::Url(path.into()));
+        }
+        if let Some(path) = op.result_base64.as_deref().and_then(|p| field(value, p)) {
+            return Ok(Reply::Bytes(
+                BASE64_STANDARD
+                    .decode(path)
+                    .map_err(|_| AppError::Ai("结果 Base64 无效".into()))?,
+            ));
+        }
+        if let Some(path) = op.result_text.as_deref().and_then(|p| field(value, p)) {
+            return Ok(Reply::Text(path.into()));
+        }
+        if submitting {
+            if let Some(id) = field(value, &op.task_id) {
+                if id.len() > 256
+                    || !id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+                {
+                    return Err(AppError::Ai("服务商返回的任务编号格式无效".into()));
+                }
+                return Ok(Reply::Submitted(id.into()));
+            }
+        }
+        let _ = kind;
+        Err(AppError::Ai(
+            "协议响应未匹配到结果、任务编号或状态字段".into(),
+        ))
     }
     fn post(&self, chat: bool, path: &str) -> RequestBuilder {
         self.client
@@ -215,7 +377,7 @@ impl Provider {
         kind: Kind,
         media: MediaKind,
     ) -> AppResult<String> {
-        let upload = kind != Kind::Llm && self.settings.jik;
+        let upload = kind != Kind::Llm && (self.settings.jik || self.adapter() == "aihuw");
         let limit = if upload { 60 } else { 32 };
         if tokio::fs::metadata(path).await?.len() > limit * 1024 * 1024 {
             return Err(AppError::Ai(format!("单个参考素材不能超过 {limit} MB")));
@@ -308,11 +470,22 @@ impl Provider {
 
     fn parse(&self, kind: Kind, v: &Value, submitting: bool) -> AppResult<Reply> {
         self.capture_charge(v);
-        let video = kind == Kind::Video;
+        let media = matches!(kind, Kind::Video | Kind::Audio);
         let s = &self.settings;
-        let status = field(v, if video { &s.status_field } else { "/status" })
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let status = [
+            if media {
+                Some(s.status_field.as_str())
+            } else {
+                None
+            },
+            Some("/status"),
+            Some("/object/status"),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|path| field(v, path))
+        .unwrap_or("")
+        .to_ascii_lowercase();
         if matches!(
             status.as_str(),
             "failed" | "failure" | "error" | "canceled" | "cancelled" | "expired"
@@ -328,14 +501,21 @@ impl Provider {
             };
             return Ok(Reply::Rejected(safe.chars().take(240).collect()));
         }
-        if let Some(url) = if video {
-            field(v, &s.result_field).or_else(|| field(v, "/url"))
-        } else {
-            field(v, "/data/0/url")
-        } {
+        let result_paths: &[&str] = match kind {
+            Kind::Video => &[
+                s.result_field.as_str(),
+                "/video_url",
+                "/object/video_url",
+                "/url",
+            ],
+            Kind::Audio => &["/audio_url", "/object/audio_url", "/url", "/data/0/url"],
+            Kind::Image => &["/data/0/url", "/url"],
+            Kind::Llm => &[],
+        };
+        if let Some(url) = result_paths.iter().find_map(|path| field(v, path)) {
             return Ok(Reply::Url(url.into()));
         }
-        if !video {
+        if matches!(kind, Kind::Image | Kind::Audio) {
             if let Some(b64) = field(v, "/data/0/b64_json") {
                 return Ok(Reply::Bytes(
                     BASE64_STANDARD
@@ -345,8 +525,10 @@ impl Provider {
             }
         }
         if submitting {
-            if let Some(id) =
-                field(v, if video { &s.id_field } else { "/task_id" }).or_else(|| field(v, "/id"))
+            if let Some(id) = field(v, &s.id_field)
+                .or_else(|| field(v, "/task_id"))
+                .or_else(|| field(v, "/object/task_id"))
+                .or_else(|| field(v, "/id"))
             {
                 if id.len() <= 256
                     && id != "."
@@ -381,10 +563,25 @@ impl Provider {
     }
 
     pub async fn poll(&self, kind: Kind, id: &str) -> AppResult<Reply> {
-        let path = if kind == Kind::Video {
-            self.settings.poll_path.replace("{id}", id)
-        } else {
-            format!("images/generations/{id}")
+        if let Some(op) = self.profile_operation(kind)? {
+            let path = op
+                .poll_path
+                .as_deref()
+                .ok_or_else(|| AppError::Ai("协议未配置轮询路径".into()))?
+                .replace("{{task_id}}", id);
+            let value = self
+                .json(
+                    self.client
+                        .get(format!("{}/{}", self.settings.url(false), path))
+                        .bearer_auth(&self.key),
+                )
+                .await?;
+            return self.parse_profile(kind, &op, &value, false);
+        }
+        let path = match kind {
+            Kind::Video | Kind::Audio => self.settings.poll_path.replace("{id}", id),
+            Kind::Image => format!("images/generations/{id}"),
+            Kind::Llm => return Err(AppError::Ai("文本任务不支持轮询".into())),
         };
         self.parse(kind, &self.json(self.get(false, &path)).await?, false)
     }
@@ -417,6 +614,9 @@ impl Provider {
 
 impl ChatProvider for Provider {
     async fn chat(&self, r: &Request) -> AppResult<Reply> {
+        if self.adapter() == "profile" {
+            return self.profile_submit(Kind::Llm, r).await;
+        }
         let content = match &r.reference {
             Some(url) => {
                 json!([{"type":"text","text":r.prompt},{"type":"image_url","image_url":{"url":url}}])
@@ -445,6 +645,9 @@ impl ChatProvider for Provider {
 
 impl ImageProvider for Provider {
     async fn image(&self, r: &Request) -> AppResult<Reply> {
+        if self.adapter() == "profile" {
+            return self.profile_submit(Kind::Image, r).await;
+        }
         let mut body = json!({"model":r.model,"prompt":r.prompt});
         if self.settings.jik {
             body["async"] = json!(true);
@@ -471,6 +674,19 @@ impl ImageProvider for Provider {
 
 impl VideoProvider for Provider {
     async fn video(&self, r: &Request) -> AppResult<Reply> {
+        if self.adapter() == "profile" {
+            return self.profile_submit(Kind::Video, r).await;
+        }
+        if self.adapter() == "aihuw" {
+            let body = aihuw_video_body(r);
+            return self.parse(
+                Kind::Video,
+                &self
+                    .json(self.post(false, &self.settings.video_path).json(&body))
+                    .await?,
+                true,
+            );
+        }
         let mut body = json!({"model":r.model,"prompt":r.prompt});
         if r.duration > 0 {
             body["duration"] = json!(r.duration);
@@ -525,5 +741,139 @@ impl VideoProvider for Provider {
                 .await?,
             true,
         )
+    }
+}
+
+impl AudioProvider for Provider {
+    async fn audio(&self, r: &Request) -> AppResult<Reply> {
+        if self.adapter() == "profile" {
+            return self.profile_submit(Kind::Audio, r).await;
+        }
+        let path = if self.settings.audio_path.trim().is_empty() {
+            "audio/speech"
+        } else {
+            self.settings.audio_path.as_str()
+        };
+        let body = if self.adapter() == "aihuw" {
+            json!({"model": r.model, "input": {"text": r.prompt}})
+        } else {
+            json!({"model": r.model, "input": r.prompt, "voice": "alloy", "response_format": "mp3"})
+        };
+        let response = self
+            .client
+            .post(format!("{}/{path}", self.settings.url(false)))
+            .bearer_auth(&self.key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(network)?;
+        if response.status().is_success() {
+            let bytes = response.bytes().await.map_err(network)?.to_vec();
+            if bytes.starts_with(b"ID3") || bytes.starts_with(b"RIFF") || bytes.starts_with(b"OggS")
+            {
+                return Ok(Reply::Bytes(bytes));
+            }
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| AppError::Ai("音频接口返回了无法识别的数据".into()))?;
+            return self.parse(Kind::Audio, &value, true);
+        }
+        Err(http_error(response.status().as_u16()))
+    }
+}
+
+fn resolution_for_model(model: &str) -> &'static str {
+    if model.contains("-1080") {
+        "1080p"
+    } else if model.contains("-480") {
+        "480p"
+    } else {
+        "720p"
+    }
+}
+
+fn aihuw_video_body(r: &Request) -> Value {
+    let mut media = Vec::new();
+    for (role, url) in [
+        ("reference_image", r.reference.as_ref()),
+        ("first_frame", r.first.as_ref()),
+        ("last_frame", r.last.as_ref()),
+    ] {
+        if let Some(url) = url {
+            media.push(json!({"type": role, "url": url}));
+        }
+    }
+    for (kind, url) in &r.references {
+        media.push(json!({"type": kind.name(), "url": url}));
+    }
+    let mut input = json!({"prompt": r.prompt});
+    if !media.is_empty() {
+        input["media"] = Value::Array(media);
+    }
+    let mut parameters = json!({"resolution": resolution_for_model(&r.model)});
+    if !r.size.is_empty() {
+        parameters["ratio"] = json!(r.size);
+    }
+    if r.duration > 0 {
+        parameters["duration"] = json!(r.duration);
+    }
+    json!({"model": r.model, "input": input, "parameters": parameters})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aihuw_video_request_uses_nested_documented_shape_and_media_roles() {
+        let request = Request {
+            model: "MACC-sd2.6-flash-720".into(),
+            prompt: "镜头推进".into(),
+            temperature: 0.7,
+            size: "16:9".into(),
+            duration: 10,
+            reference: None,
+            references: vec![
+                (MediaKind::Image, "https://example.test/image".into()),
+                (MediaKind::Audio, "https://example.test/audio".into()),
+                (MediaKind::Video, "https://example.test/video".into()),
+            ],
+            first: None,
+            last: None,
+        };
+        let body = aihuw_video_body(&request);
+        assert_eq!(body["model"], request.model);
+        assert_eq!(body["input"]["prompt"], request.prompt);
+        assert_eq!(body["parameters"]["duration"], 10);
+        assert_eq!(body["parameters"]["ratio"], "16:9");
+        assert_eq!(body["parameters"]["resolution"], "720p");
+        assert_eq!(body["input"]["media"][0]["type"], "image");
+        assert_eq!(body["input"]["media"][1]["type"], "audio");
+        assert_eq!(body["input"]["media"][2]["type"], "video");
+    }
+
+    #[test]
+    fn profile_request_vars_merge_video_roles_and_infer_resolution() {
+        let request = Request {
+            model: "MACC-sd2.6-flash-1080".into(),
+            prompt: "镜头推进".into(),
+            temperature: 0.7,
+            size: "9:16".into(),
+            duration: 8,
+            reference: Some("https://example.test/reference".into()),
+            references: vec![(MediaKind::Audio, "https://example.test/audio".into())],
+            first: Some("https://example.test/first".into()),
+            last: Some("https://example.test/last".into()),
+        };
+        let vars = Provider::request_vars(&request);
+        assert_eq!(vars["resolution"], "1080p");
+        assert_eq!(
+            vars["media"],
+            serde_json::json!([
+                {"type":"reference_image","url":"https://example.test/reference"},
+                {"type":"first_frame","url":"https://example.test/first"},
+                {"type":"last_frame","url":"https://example.test/last"},
+                {"type":"audio","url":"https://example.test/audio"}
+            ])
+        );
     }
 }

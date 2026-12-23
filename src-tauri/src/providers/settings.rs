@@ -58,13 +58,25 @@ pub struct Settings {
     #[serde(default)]
     pub reference_limits: std::collections::BTreeMap<String, u8>,
     pub video: String,
+    #[serde(default)]
+    pub audio: String,
     pub concurrency: usize,
+    #[serde(default)]
+    pub adapter: String,
+    #[serde(default)]
+    pub protocol_profile: Option<String>,
     pub jik: bool,
     pub video_path: String,
     pub poll_path: String,
     pub id_field: String,
     pub status_field: String,
     pub result_field: String,
+    #[serde(default = "default_audio_path")]
+    pub audio_path: String,
+}
+
+fn default_audio_path() -> String {
+    "audio/speech".into()
 }
 
 impl Default for Settings {
@@ -86,13 +98,17 @@ impl Default for Settings {
             image_limits: Default::default(),
             reference_limits: Default::default(),
             video: "seedance-2.5-flash-480".into(),
+            audio: String::new(),
             concurrency: 2,
+            adapter: "jik".into(),
+            protocol_profile: None,
             jik: true,
             video_path: "videos".into(),
             poll_path: "videos/{id}".into(),
             id_field: "/task_id".into(),
             status_field: "/status".into(),
             result_field: "/video_url".into(),
+            audio_path: default_audio_path(),
         }
     }
 }
@@ -122,6 +138,25 @@ pub fn valid_origin(url: &Url) -> bool {
 
 impl Settings {
     pub fn validate(&mut self) -> AppResult<()> {
+        if self.adapter.trim().is_empty() {
+            self.adapter = if self.jik { "jik" } else { "openai-compatible" }.into();
+        }
+        if !matches!(
+            self.adapter.as_str(),
+            "jik" | "openai-compatible" | "aihuw" | "profile"
+        ) {
+            return Err(AppError::Ai("不支持的协议适配器".into()));
+        }
+        self.jik = self.adapter == "jik";
+        if self.adapter == "profile" {
+            let raw = self
+                .protocol_profile
+                .as_deref()
+                .ok_or_else(|| AppError::Ai("请导入协议 JSON 文件".into()))?;
+            let profile: super::protocol::ProtocolProfile =
+                serde_json::from_str(raw).map_err(|_| AppError::Ai("协议 JSON 无法解析".into()))?;
+            profile.validate()?;
+        }
         if (self.id != "primary" && Uuid::parse_str(&self.id).is_err())
             || self.name.trim().is_empty()
             || self.name.len() > 160

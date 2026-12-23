@@ -9,7 +9,9 @@ use crate::{
     config::{AppError, AppResult, DataPaths},
     db::Database,
     media::MediaKind,
-    providers::{ChatProvider, ImageProvider, Kind, Provider, Reply, Request, VideoProvider},
+    providers::{
+        AudioProvider, ChatProvider, ImageProvider, Kind, Provider, Reply, Request, VideoProvider,
+    },
 };
 use graph::{Job, MediaSource};
 use std::{
@@ -428,6 +430,7 @@ impl Queue {
                 Kind::Llm => p.chat(&input).await?,
                 Kind::Image => p.image(&input).await?,
                 Kind::Video => p.video(&input).await?,
+                Kind::Audio => p.audio(&input).await?,
             }
         };
         if let Reply::Submitted(ref remote) = reply {
@@ -437,7 +440,15 @@ impl Queue {
             } else {
                 advance("polling", t.progress.map_or(-1, i16::from), Some(remote))?;
             }
-            let delay = Duration::from_secs(if job.kind == Kind::Video { 9 } else { 5 });
+            let delay = Duration::from_secs(
+                if job.kind == Kind::Video && job.settings.adapter == "aihuw" {
+                    20
+                } else if job.kind == Kind::Video {
+                    9
+                } else {
+                    5
+                },
+            );
             let mut failures = 0;
             let mut immediate = t.external.is_some();
             let deadline = tokio::time::Instant::now() + Duration::from_secs(7200);

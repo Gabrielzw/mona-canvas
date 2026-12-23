@@ -78,6 +78,11 @@ pub(super) async fn save(
         Kind::Video if head.get(4..8) == Some(b"ftyp") => "mp4",
         Kind::Video if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => "webm",
         Kind::Video => return Err(AppError::Ai("下载内容不是 MP4 或 WebM 视频".into())),
+        Kind::Audio if head.starts_with(b"ID3") => "mp3",
+        Kind::Audio if head.starts_with(b"RIFF") => "wav",
+        Kind::Audio if head.starts_with(b"OggS") => "ogg",
+        Kind::Audio if head.starts_with(b"fLaC") => "flac",
+        Kind::Audio => return Err(AppError::Ai("无法识别返回的音频".into())),
         Kind::Image => match image::guess_format(&head) {
             Ok(image::ImageFormat::Png) => "png",
             Ok(image::ImageFormat::Jpeg) => "jpg",

@@ -15,6 +15,7 @@ const routes = [
   ["llm", "文本生成", "Chat Completions"],
   ["image", "图片生成", "Images"],
   ["video", "视频生成", "Videos"],
+  ["audio", "音频生成", "Audio"],
 ] as const;
 const mapping = [
   ["videoPath", "提交路径"],
@@ -75,11 +76,13 @@ export function ProviderCard() {
                     id: crypto.randomUUID(),
                     name: `服务商 ${sites.length + 1}`,
                     jik: false,
+                    adapter: "openai-compatible",
                     baseUrl: "",
                     chatUrl: "",
                     llm: "",
                     image: "",
                     video: "",
+                    audio: "",
                     models: [],
                     chatModels: [],
                     catalog: {},
@@ -128,6 +131,7 @@ function ProviderForm({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [profileError, setProfileError] = useState("");
   const edit = (patch: Partial<ProviderSettings>) => {
     set({ ...s, ...patch });
     setMessage("");
@@ -230,7 +234,7 @@ function ProviderForm({
   };
   return (
     <fieldset disabled={busy} className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <input
           className="node-field w-36"
           aria-label="服务商名称"
@@ -238,14 +242,18 @@ function ProviderForm({
           maxLength={40}
           onChange={(e) => edit({ name: e.target.value })}
         />
-        <div className="flex gap-1 rounded-full bg-muted p-1">
-          {["即客 JIK API", "通用兼容站"].map((name, i) => (
+        <div className="flex flex-wrap gap-1 rounded-full bg-muted p-1">
+          {[
+            ["即客 JIK API", "jik"],
+            ["通用兼容站", "openai-compatible"],
+            ["AIHUW 嵌套协议", "aihuw"],
+          ].map(([name, adapter]) => (
             <Button
               key={name}
               size="xs"
-              variant={s.jik === (i === 0) ? "default" : "ghost"}
+              variant={s.adapter === adapter ? "default" : "ghost"}
               className="rounded-full"
-              onClick={() => { if (s.jik !== (i === 0)) edit({ jik: i === 0, catalog: {}, models: [] }); }}
+              onClick={() => { if (s.adapter !== adapter) edit({ adapter, jik: adapter === "jik", catalog: {}, models: [] }); }}
             >
               {name}
             </Button>
@@ -266,6 +274,34 @@ function ProviderForm({
       </div>
       {site(false)}
       {site(true)}
+      <section className="rounded-lg border p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <strong>协议 JSON</strong>
+          <input aria-label="导入协议 JSON" type="file" accept=".json,application/json" className="max-w-64"
+            onChange={async e => {
+              const file = e.currentTarget.files?.[0];
+              if (!file) return;
+              try {
+                const text = await file.text();
+                const profile = JSON.parse(text) as { version?: number; name?: string; operations?: Record<string, unknown> };
+                if (profile.version !== 1 || !profile.name || !profile.operations || !Object.keys(profile.operations).length) {
+                  throw new Error("需要 version 1、name 和 operations");
+                }
+                edit({ adapter: "profile", jik: false, protocolProfile: JSON.stringify(profile, null, 2), catalog: {}, models: [] });
+                setProfileError("");
+              } catch (err) {
+                setProfileError(`协议 JSON 无效：${String(err)}`);
+              } finally {
+                e.currentTarget.value = "";
+              }
+            }} />
+          {s.adapter === "profile" && <span className="text-muted-foreground">受限 JSON 模板 · 不执行脚本</span>}
+        </div>
+        {s.adapter === "profile" && <textarea aria-label="协议描述 JSON" spellCheck={false}
+          className={`${field} min-h-48 resize-y font-mono`} value={s.protocolProfile ?? ""}
+          onChange={e => edit({ protocolProfile: e.target.value })} />}
+        {profileError && <p role="alert" className="mt-2 text-destructive">{profileError}</p>}
+      </section>
       <p aria-live="polite" className={error ? "text-destructive" : "text-muted-foreground"}>
         {error || message || (busy ? "正在连接服务商…" : "同步成功后自动保存当前服务商配置，已有默认模型和手动规则会保留。")}
       </p>

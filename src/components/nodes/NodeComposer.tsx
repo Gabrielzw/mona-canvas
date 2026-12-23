@@ -28,7 +28,7 @@ import { CardMentions } from "./CardMentions";
 export function NodeComposer({ deferredNode }: { deferredNode?: string }) {
   const selected = useCanvasStore(useShallow(s => s.nodes.filter(n => n.selected)));
   const node = selected[0];
-  if (selected.length !== 1 || !node || node.id === deferredNode || (node.type !== "image" && node.type !== "video" && node.type !== "llm")) return null;
+  if (selected.length !== 1 || !node || node.id === deferredNode || (node.type !== "image" && node.type !== "video" && node.type !== "audio" && node.type !== "llm")) return null;
   return <Composer key={node.id} node={node} />;
 }
 
@@ -68,6 +68,7 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
     return frames ? isFrame(p.id) : isReference(p.id);
   });
   const video = type === "video";
+  const audio = type === "audio";
   const sourceIds = useMemo(() => new Set(incoming.map(e => e.source)), [incoming]);
   const sources = useCanvasStore(useShallow(s => video ? s.nodes.filter(n => sourceIds.has(n.id)) : []));
   const outputs = useTasks(s => s.activeOutputByNodeId);
@@ -180,13 +181,13 @@ function Composer({ node }: { node: Extract<MonaNode, { type?: AiKind }> }) {
         <button title={full ? "退出全屏" : "全屏编辑"} onClick={() => setFull(!full)}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
       </div>
       {full && strip && <div className="mb-2 mt-1 flex">{strip}</div>}
-      {type !== "llm" && <VersionStrip history={history} kind={type} title={data.title} />}
+      {(type === "image" || type === "video") && <VersionStrip history={history} kind={type} title={data.title} />}
       <References id={id} slots={strip ? [] : slots} incoming={strip ? inputs.filter(e => !isReference(e.targetHandle)) : inputs} />
       <CardMentions {...generator} {...mentions}/>
       {video ? <VideoPrompt id={id} prompt={data.prompt} bindings={data.promptBindings} refs={refs} font={font} /> :
       <textarea id={`prompt-${id}`} aria-label="提示词" className="min-h-20 flex-1 resize-none bg-transparent leading-relaxed outline-none placeholder:text-muted-foreground"
         style={{ fontSize: 13 * font / 100 }} value={data.prompt}
-        placeholder={type === "image" ? "描述你想生成的画面，按 / 调用技能..." : "描述你想生成的文本，或用 {{input}} 引用上游内容..."}
+        placeholder={type === "image" ? "描述你想生成的画面，按 / 调用技能..." : audio ? "输入要合成的语音文本..." : "描述你想生成的文本，或用 {{input}} 引用上游内容..."}
         onKeyDown={e => {
           if (type !== "image" || e.key !== "/" || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
           const before = data.prompt.slice(0, e.currentTarget.selectionStart);

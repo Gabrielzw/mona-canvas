@@ -2,7 +2,7 @@ import type { Edge, Node, Viewport } from "@xyflow/react";
 
 export type PortType = "text" | "image" | "video" | "audio" | "any";
 
-export type AiKind = "llm" | "image" | "video";
+export type AiKind = "llm" | "image" | "video" | "audio";
 export type MediaKind = "image" | "video" | "audio";
 export type MonaNodeType = AiKind | "frame" | "text" | `${MediaKind}Input` | "note" | "group";
 

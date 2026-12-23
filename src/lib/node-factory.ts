@@ -11,6 +11,7 @@ function makeId(prefix: string): string {
 export const nodeLabels = {
   llm: "文本生成", text: "文本", image: "图片", imageInput: "图片",
   video: "视频", videoInput: "视频", audioInput: "音频", frame: "抽帧", note: "便签", group: "分组",
+  audio: "音频",
 };
 
 export function aspectRatio(size: string) {
@@ -42,8 +43,9 @@ export function createNode(type: MonaNodeType, position: XYPosition): MonaNode {
     case "llm":
     case "image":
     case "video":
+    case "audio":
       return {
-        id: makeId(type), type, position: pos, style: { width: { llm: 300, image: 202, video: 358 }[type] },
+        id: makeId(type), type, position: pos, style: { width: { llm: 300, image: 202, video: 358, audio: 300 }[type] },
         data: {
           title: nodeLabels[type],
           model: "", prompt: "", temperature: "0.7", duration: "5", size: type === "video" ? "16:9" : type === "image" ? "1:1" : "",

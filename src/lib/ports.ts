@@ -102,6 +102,10 @@ export const NODE_PORTS: Record<MonaNodeType, PortDef[]> = {
     { id: "last", label: "尾帧", type: "image", direction: "input" },
     { id: "out", label: "视频", type: "video", direction: "output" },
   ],
+  audio: [
+    prompt,
+    { id: "out", label: "音频", type: "audio", direction: "output" },
+  ],
   text: [
     { id: "in", label: "text", type: "text", direction: "input" },
     { id: "out", label: "text", type: "text", direction: "output" },

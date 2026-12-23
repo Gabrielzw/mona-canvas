@@ -95,6 +95,7 @@ impl Node {
             "llm" => Some(Kind::Llm),
             "image" | "frame" => Some(Kind::Image),
             "video" => Some(Kind::Video),
+            "audio" => Some(Kind::Audio),
             _ => None,
         }
     }
@@ -500,6 +501,7 @@ pub fn review(
                     Kind::Llm => &s.llm,
                     Kind::Image => &s.image,
                     Kind::Video => &s.video,
+                    Kind::Audio => &s.audio,
                 }
                 .trim(),
                 name => name,
@@ -695,6 +697,7 @@ impl<'a> Planner<'a> {
                 Kind::Llm => &s.llm,
                 Kind::Image => &s.image,
                 Kind::Video => &s.video,
+                Kind::Audio => &s.audio,
             }
             .trim();
         }

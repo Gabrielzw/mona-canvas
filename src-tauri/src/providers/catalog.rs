@@ -27,6 +27,7 @@ impl ModelKind {
                 | (Self::Llm, Kind::Llm)
                 | (Self::Image, Kind::Image)
                 | (Self::Video, Kind::Video)
+                | (Self::Audio, Kind::Audio)
         )
     }
 }

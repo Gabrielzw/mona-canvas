@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "name": "AIHUW 视频与媒体协议",
+  "operations": {
+    "video": {
+      "submitPath": "videos",
+      "submitMethod": "POST",
+      "body": {
+        "model": "{{model}}",
+        "input": {
+          "prompt": "{{prompt}}",
+          "media": "{{media}}"
+        },
+        "parameters": {
+          "resolution": "{{resolution}}",
+          "ratio": "{{size}}",
+          "duration": "{{duration}}"
+        }
+      },
+      "pollPath": "videos/{{task_id}}",
+      "pollMethod": "GET",
+      "taskId": "/task_id",
+      "status": "/status",
+      "resultUrl": "/object/video_url"
+    },
+    "image": {
+      "submitPath": "images/generations",
+      "submitMethod": "POST",
+      "body": {
+        "model": "{{model}}",
+        "prompt": "{{prompt}}",
+        "size": "{{size}}"
+      },
+      "taskId": "/task_id",
+      "status": "/status",
+      "resultUrl": "/data/0/url"
+    },
+    "audio": {
+      "submitPath": "audio/speech",
+      "submitMethod": "POST",
+      "body": {
+        "model": "{{model}}",
+        "input": "{{prompt}}",
+        "response_format": "mp3"
+      },
+      "taskId": "/task_id",
+      "status": "/status",
+      "resultUrl": "/audio_url"
+    },
+    "llm": {
+      "submitPath": "chat/completions",
+      "submitMethod": "POST",
+      "body": {
+        "model": "{{model}}",
+        "messages": [
+          {
+            "role": "user",
+            "content": "{{prompt}}"
+          }
+        ],
+        "stream": false
+      },
+      "taskId": "/id",
+      "resultText": "/choices/0/message/content"
+    }
+  }
+}

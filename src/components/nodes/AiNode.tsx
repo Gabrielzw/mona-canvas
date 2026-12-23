@@ -15,7 +15,7 @@ import { useCanvasStore } from "@/stores/canvas";
 import { chooseOutput, taskAction, useTasks, useNodeTasks, useHistory } from "@/stores/tasks";
 import { TaskClock } from "./TaskFeedback";
 import type { AiKind, AiNodeData } from "@/types/canvas";
-import { EmptyMedia, MediaPreview, MediaTools } from "./MediaPreview";
+import { EmptyMedia, MediaPreview, MediaTools, UploadButton } from "./MediaPreview";
 import { NodeShell } from "./NodeShell";
 
 function GenerationFlow({ task }: { task: Task }) {
@@ -137,9 +137,14 @@ export const AiNode = memo(function AiNode({ id, type, data, selected }: NodePro
         requestAnimationFrame(() => document.getElementById(`prompt-${id}`)?.focus());
       }}>生成文本</button>
     </div> : result ? (
-      <MediaPreview key={result.id} id={id} kind={type} selected={selected} generated ratio={ratio} outputId={result.id}
+      type === "audio" ? <audio className="nodrag nowheel w-full p-3" controls preload="none"
+        src={toAssetUrl(result.filePath)} aria-label={data.title} /> :
+      <MediaPreview key={result.id} id={id} kind={type as "image" | "video"} selected={selected} generated ratio={ratio} outputId={result.id}
         data={{ title: data.title, filePath: result.filePath, thumbPath: result.thumbPath ?? undefined, assetId: result.assetId ?? result.id }} />
-    ) : <EmptyMedia id={id} kind={type} ratio={ratio} canUpload={!incoming && !data.prompt} />}
+    ) : type === "audio" ? <div className="node-empty min-h-24">
+      <span className="text-xs text-muted-foreground">输入文本后生成音频</span>
+      {!incoming && <UploadButton id={id} kind="audio" />}
+    </div> : <EmptyMedia id={id} kind={type} ratio={ratio} canUpload={!incoming && !data.prompt} />}
     {running && !group && !hover && <GenerationFlow task={task} />}
   </NodeShell>;
 });
