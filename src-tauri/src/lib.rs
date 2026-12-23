@@ -116,6 +116,8 @@ pub fn run() {
             delete_snapshot,
             release_preview,
             save_provider,
+            get_asset_storage,
+            save_asset_storage,
             test_provider,
             run_node,
             run_group,

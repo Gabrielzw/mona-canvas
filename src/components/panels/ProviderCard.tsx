@@ -1,4 +1,4 @@
-import { AlertCircle, Check, CheckCircle2, CircleHelp, Cloud, CloudDownload, FileJson2, KeyRound, Plus, PlugZap, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, CircleHelp, CloudDownload, FileJson2, KeyRound, Plus, PlugZap, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,7 +63,7 @@ export function ProviderCard({ onSummary }: { onSummary?: (summary: ProviderSumm
   }, [info, onSummary]);
   const addProvider = () => {
     if (!info) return;
-    const draft: ProviderInfo = { hasKey: false, hasChatKey: false, hasR2Credentials: false, settings: {
+    const draft: ProviderInfo = { hasKey: false, hasChatKey: false, settings: {
       ...info.settings, id: crypto.randomUUID(), name: `服务商 ${sites.length + 1}`,
       jik: false, adapter: "openai-compatible", baseUrl: "", chatUrl: "",
       llm: "", image: "", video: "", audio: "", models: [], chatModels: [],
@@ -100,15 +100,11 @@ function ProviderForm({ info, sites, onAdd, onSaved, onSelect }: {
   const [s, set] = useState(info.settings);
   const [key, setKey] = useState<string | null>(null);
   const [chatKey, setChatKey] = useState<string | null>(null);
-  const [r2AccessKeyId, setR2AccessKeyId] = useState<string | null>(null);
-  const [r2SecretAccessKey, setR2SecretAccessKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [showSecret, setShowSecret] = useState(false);
-  const [showR2Secret, setShowR2Secret] = useState(false);
-  const dirty = JSON.stringify(s) !== JSON.stringify(saved.settings) || key !== null || chatKey !== null
-    || r2AccessKeyId !== null || r2SecretAccessKey !== null;
+  const dirty = JSON.stringify(s) !== JSON.stringify(saved.settings) || key !== null || chatKey !== null;
   const edit = (patch: Partial<ProviderSettings>) => {
     set(current => ({ ...current, ...patch }));
     setMessage("");
@@ -125,12 +121,12 @@ function ProviderForm({ info, sites, onAdd, onSaved, onSelect }: {
         next = syncModels(s, result, chat);
         feedback = `${chat ? "文本接口" : "模型接口"}已连接 · 同步 ${result.models.length} 个模型${result.balance == null ? "" : ` · 余额 ¥${result.balance.toFixed(2)}`}`;
       }
-      const fresh = await ai.save(next, key, chatKey, r2AccessKeyId, r2SecretAccessKey);
+      const fresh = await ai.save(next, key, chatKey);
       setSaved(fresh); set(fresh.settings); setKey(null); setChatKey(null);
-      setR2AccessKeyId(null); setR2SecretAccessKey(null); setMessage(feedback); onSaved(fresh);
+      setMessage(feedback); onSaved(fresh);
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
-  }, [chatKey, key, onSaved, r2AccessKeyId, r2SecretAccessKey, s]);
+  }, [chatKey, key, onSaved, s]);
   const updateChat: React.Dispatch<React.SetStateAction<string | null>> = value => setChatKey(value);
   const updateMain: React.Dispatch<React.SetStateAction<string | null>> = value => setKey(value);
   const selectAdapter = (adapter: string) => {
@@ -194,8 +190,8 @@ function ProviderForm({ info, sites, onAdd, onSaved, onSelect }: {
             </select>
             <span className="text-muted-foreground">可为不同线路各建一个服务商配置。</span>
           </label>
-          <p className="pl-0.5 text-[11px] leading-relaxed text-muted-foreground">
-            此选择只影响视频请求格式；文字、图片和音频仍走兼容接口。配置下方的 R2 后，可将本地参考素材安全转换成限时 HTTPS 链接。
+            <p className="pl-0.5 text-[11px] leading-relaxed text-muted-foreground">
+            此选择只影响视频请求格式；文字、图片和音频仍走兼容接口。素材库的对象存储是全局配置，可供所有服务商使用。
           </p>
         </div>}
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
@@ -224,76 +220,6 @@ function ProviderForm({ info, sites, onAdd, onSaved, onSelect }: {
             <div className="space-y-3"><p className="text-xs text-muted-foreground">留空后文字生成共用主站端点、密钥和模型目录。</p>{siteFields(true)}</div>
           </SettingsDisclosure>
         </div>
-        {s.adapter === "aihuw" && <section aria-labelledby="r2-heading" className="rounded-xl border border-border-strong bg-background/45 p-3 sm:p-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex items-start gap-2.5">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-card"><Cloud className="size-4 text-muted-foreground" aria-hidden="true" /></span>
-              <div>
-                <h3 id="r2-heading" className="text-xs font-semibold">Cloudflare R2 · 本地素材中转</h3>
-                <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-muted-foreground">
-                  运行视频任务时才会将参考图、视频或音频上传到私有桶，再把限时签名链接交给 AIHUW。保存设置不会上传素材或发送生成请求。使用仅限目标桶的 Object Read &amp; Write 凭据；密钥只保存在 Windows 凭据管理器。
-                </p>
-              </div>
-            </div>
-            <Badge variant={saved.hasR2Credentials ? "outline" : "secondary"} className="h-6 gap-1 rounded-full px-2 text-[10px] font-normal">
-              {saved.hasR2Credentials ? <CheckCircle2 className="size-3 text-success" /> : <CircleHelp className="size-3" />}
-              {saved.hasR2Credentials ? "凭据已安全保存" : "尚未配置凭据"}
-            </Badge>
-            {saved.hasR2Credentials && <Button variant="ghost" size="sm" className="h-6 rounded-full px-2 text-[10px]"
-              onClick={() => { setR2AccessKeyId(""); setR2SecretAccessKey(""); edit({}); }}>清除凭据</Button>}
-          </div>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-            <label className="space-y-1.5 text-xs font-medium">S3 API 端点
-              <input className={settingsField} value={s.r2Endpoint} aria-label="R2 S3 API 端点"
-                placeholder="https://<账户 ID>.r2.cloudflarestorage.com"
-                onChange={event => edit({ r2Endpoint: event.target.value })} />
-            </label>
-            <label className="space-y-1.5 text-xs font-medium">私有存储桶
-              <input className={settingsField} value={s.r2Bucket} aria-label="R2 存储桶名称"
-                placeholder="mona-canvas-media"
-                onChange={event => edit({ r2Bucket: event.target.value })} />
-            </label>
-            <label className="space-y-1.5 text-xs font-medium">Access Key ID
-              <span className="relative block">
-                <input type="password" autoComplete="new-password" aria-label="R2 Access Key ID"
-                  value={r2AccessKeyId ?? ""} className={cn(settingsField, "pr-10")}
-                  placeholder={saved.hasR2Credentials && r2AccessKeyId === null ? "凭据已保存 · 留空保留" : "粘贴 R2 Access Key ID"}
-                  onChange={event => { setR2AccessKeyId(event.target.value); edit({}); }} />
-                <span className="absolute inset-y-0 right-2 flex items-center px-1">
-                  {saved.hasR2Credentials && r2AccessKeyId === null
-                    ? <ShieldCheck className="size-4 text-success" aria-label="已安全保存的 R2 凭据" />
-                    : <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />}
-                </span>
-              </span>
-            </label>
-            <label className="space-y-1.5 text-xs font-medium">Secret Access Key
-              <span className="relative block">
-                <input type={showR2Secret ? "text" : "password"} autoComplete="new-password" aria-label="R2 Secret Access Key"
-                  value={r2SecretAccessKey ?? ""} className={cn(settingsField, "pr-10")}
-                  placeholder={saved.hasR2Credentials && r2SecretAccessKey === null ? "凭据已保存 · 留空保留" : "粘贴 R2 Secret Access Key"}
-                  onChange={event => { setR2SecretAccessKey(event.target.value); edit({}); }} />
-                <button type="button" className="absolute inset-y-0 right-2 cursor-pointer px-1 text-muted-foreground hover:text-foreground"
-                  aria-label={showR2Secret ? "隐藏 R2 Secret Access Key" : "显示 R2 Secret Access Key"}
-                  onClick={() => setShowR2Secret(value => !value)}>
-                  {showR2Secret ? <KeyRound className="size-4" /> : <ShieldCheck className="size-4" />}
-                </button>
-              </span>
-            </label>
-            <label className="space-y-1.5 text-xs font-medium">签名链接有效期
-              <select className={settingsField} aria-label="R2 签名链接有效期" value={s.r2UrlTtlMinutes}
-                onChange={event => edit({ r2UrlTtlMinutes: Number(event.target.value) })}>
-                <option value={360}>6 小时</option>
-                <option value={1440}>24 小时 · 推荐</option>
-                <option value={4320}>3 天</option>
-                <option value={10080}>7 天</option>
-              </select>
-            </label>
-            <div className="flex items-end pb-1 text-[10px] leading-relaxed text-muted-foreground sm:col-span-2">
-              素材在任务结束后立即删除。建议在 R2 桶中为 <code className="mx-1 rounded bg-muted px-1 py-0.5 font-mono">mona-canvas/temp/</code>
-              添加 1 天自动删除规则，为程序异常退出提供清理兜底。
-            </div>
-          </div>
-        </section>}
         {s.adapter === "profile" && <ProfileImport value={s.protocolProfile ?? ""} busy={busy}
           onChange={protocolProfile => edit({ protocolProfile })} onError={setError} />}
         <div aria-live="polite" className={cn("flex min-h-8 items-center gap-2 border-t pt-3 text-xs", error && "text-destructive", message && !error && "text-success")}>
@@ -362,7 +288,7 @@ function ProviderForm({ info, sites, onAdd, onSaved, onSelect }: {
         </div>
         <div className="flex shrink-0 gap-2">
           {dirty && <Button variant="ghost" size="sm" className="h-8 rounded-full text-xs" disabled={busy}
-            onClick={() => { set(info.settings); setKey(null); setChatKey(null); setR2AccessKeyId(null); setR2SecretAccessKey(null); setError(""); setMessage(""); }}>还原</Button>}
+            onClick={() => { set(info.settings); setKey(null); setChatKey(null); setError(""); setMessage(""); }}>还原</Button>}
           <Button size="sm" className="h-8 min-w-23 rounded-full px-4 text-xs" disabled={!dirty || busy}
             onClick={() => void save("save")}>{busy ? "保存中…" : <><Check className="size-3.5" />保存配置</>}</Button>
         </div>

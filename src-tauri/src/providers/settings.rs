@@ -321,13 +321,85 @@ pub struct R2Credentials {
     pub secret_access_key: String,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct AssetStorageSettings {
+    pub endpoint: String,
+    pub bucket: String,
+    pub region: String,
+    pub url_ttl_minutes: u32,
+}
+
+impl Default for AssetStorageSettings {
+    fn default() -> Self {
+        Self {
+            endpoint: String::new(),
+            bucket: String::new(),
+            region: default_r2_region(),
+            url_ttl_minutes: default_r2_url_ttl_minutes(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SavedAssetStorage {
+    settings: AssetStorageSettings,
+    access_ref: String,
+    secret_ref: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicAssetStorage {
+    pub settings: AssetStorageSettings,
+    pub has_credentials: bool,
+}
+
+impl AssetStorageSettings {
+    pub fn validate(&mut self) -> AppResult<()> {
+        if self.endpoint.trim().is_empty() && self.bucket.trim().is_empty() {
+            return Ok(());
+        }
+        if self.endpoint.trim().is_empty()
+            || !(3..=63).contains(&self.bucket.len())
+            || !self
+                .bucket
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b".-".contains(&c))
+            || self.bucket.starts_with(['.', '-'])
+            || self.bucket.ends_with(['.', '-'])
+            || self.bucket.contains("..")
+            || self.region.trim().is_empty()
+            || !(360..=10_080).contains(&self.url_ttl_minutes)
+        {
+            return Err(AppError::Ai(
+                "请检查素材库的 R2 端点、桶名、区域和链接有效期".into(),
+            ));
+        }
+        let endpoint = Url::parse(self.endpoint.trim())
+            .map_err(|_| AppError::Ai("请输入有效的 R2 S3 API 端点".into()))?;
+        if !valid_origin(&endpoint)
+            || endpoint.scheme() != "https"
+            || endpoint.path() != "/"
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            return Err(AppError::Ai("R2 端点必须是 HTTPS 根地址".into()));
+        }
+        self.endpoint = endpoint.as_str().trim_end_matches('/').to_owned();
+        self.bucket = self.bucket.trim().to_owned();
+        self.region = self.region.trim().to_owned();
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicSettings {
     settings: Settings,
     has_key: bool,
     has_chat_key: bool,
-    has_r2_credentials: bool,
 }
 
 impl Saved {
@@ -349,8 +421,6 @@ impl Saved {
             settings: self.settings.clone(),
             has_key: security::read(&self.key_ref)?.is_some(),
             has_chat_key: security::read(&self.chat_ref)?.is_some(),
-            has_r2_credentials: security::read(&self.r2_access_ref)?.is_some()
-                && security::read(&self.r2_secret_ref)?.is_some(),
         })
     }
     pub fn r2_credentials(&self) -> AppResult<Option<R2Credentials>> {
@@ -405,6 +475,147 @@ fn load(conn: &rusqlite::Connection, id: &str) -> AppResult<Saved> {
 }
 
 impl Database {
+    pub fn asset_storage(&self) -> AppResult<PublicAssetStorage> {
+        let raw: Option<String> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM app_settings WHERE key='asset_storage'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let saved = raw
+            .map(|v| serde_json::from_str::<SavedAssetStorage>(&v))
+            .transpose()?
+            .unwrap_or_else(SavedAssetStorage::default);
+        if saved.settings.endpoint.is_empty() {
+            if let Ok(legacy) = self.site("primary") {
+                let old = &legacy.settings;
+                if !old.r2_endpoint.is_empty() && !old.r2_bucket.is_empty() {
+                    if let Some(credentials) = legacy.r2_credentials()? {
+                        return self.save_asset_storage(
+                            AssetStorageSettings {
+                                endpoint: old.r2_endpoint.clone(),
+                                bucket: old.r2_bucket.clone(),
+                                region: old.r2_region.clone(),
+                                url_ttl_minutes: old.r2_url_ttl_minutes,
+                            },
+                            Some(credentials.access_key_id),
+                            Some(credentials.secret_access_key),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(PublicAssetStorage {
+            settings: saved.settings,
+            has_credentials: !saved.access_ref.is_empty()
+                && !saved.secret_ref.is_empty()
+                && security::read(&saved.access_ref)?.is_some()
+                && security::read(&saved.secret_ref)?.is_some(),
+        })
+    }
+
+    pub fn save_asset_storage(
+        &self,
+        mut settings: AssetStorageSettings,
+        access_key_id: Option<String>,
+        secret_access_key: Option<String>,
+    ) -> AppResult<PublicAssetStorage> {
+        settings.validate()?;
+        let conn = self.conn.lock().unwrap();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key='asset_storage'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let old = raw
+            .map(|v| serde_json::from_str::<SavedAssetStorage>(&v))
+            .transpose()?
+            .unwrap_or_default();
+        let configured = !settings.endpoint.is_empty() && !settings.bucket.is_empty();
+        if !configured
+            && (access_key_id
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
+                || secret_access_key
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty()))
+        {
+            return Err(AppError::Ai("请先填写素材库的 R2 端点和存储桶".into()));
+        }
+        let replace = |previous: &str, value: Option<String>| -> AppResult<String> {
+            match value {
+                None => Ok(previous.to_owned()),
+                Some(value) if value.trim().is_empty() => Ok(String::new()),
+                Some(value) => {
+                    if value.trim().chars().any(char::is_whitespace) {
+                        return Err(AppError::Ai("R2 凭据不能包含空白字符".into()));
+                    }
+                    let reference = Uuid::new_v4().to_string();
+                    security::write(&reference, value.trim())?;
+                    Ok(reference)
+                }
+            }
+        };
+        let (access_ref, secret_ref) = if configured {
+            (
+                replace(&old.access_ref, access_key_id)?,
+                replace(&old.secret_ref, secret_access_key)?,
+            )
+        } else {
+            (String::new(), String::new())
+        };
+        let saved = SavedAssetStorage {
+            settings,
+            access_ref,
+            secret_ref,
+        };
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings(key,value,updated_at) VALUES('asset_storage',?1,?2)",
+            params![serde_json::to_string(&saved)?, chrono::Utc::now().to_rfc3339()],
+        )?;
+        for (previous, next) in [
+            (&old.access_ref, &saved.access_ref),
+            (&old.secret_ref, &saved.secret_ref),
+        ] {
+            if previous != next && !previous.is_empty() {
+                security::remove(previous)?;
+            }
+        }
+        drop(conn);
+        self.asset_storage()
+    }
+
+    pub fn asset_storage_credentials(&self) -> AppResult<Option<R2Credentials>> {
+        let raw: Option<String> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM app_settings WHERE key='asset_storage'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(raw) = raw else { return Ok(None) };
+        let saved: SavedAssetStorage = serde_json::from_str(&raw)?;
+        let access_key_id = security::read(&saved.access_ref)?.unwrap_or_default();
+        let secret_access_key = security::read(&saved.secret_ref)?.unwrap_or_default();
+        match (access_key_id.is_empty(), secret_access_key.is_empty()) {
+            (true, true) => Ok(None),
+            (false, false) => Ok(Some(R2Credentials {
+                access_key_id,
+                secret_access_key,
+            })),
+            _ => Err(AppError::Ai("素材库 R2 凭据未填写完整".into())),
+        }
+    }
+
     pub fn provider(&self) -> AppResult<Saved> {
         self.site("primary")
     }

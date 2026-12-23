@@ -20,6 +20,7 @@ import { ProviderCard, type ProviderSummary } from "@/components/panels/Provider
 import { SettingsSwitch } from "@/components/panels/SettingsControls";
 import { UsageCard } from "@/components/panels/UsageCard";
 import { StorageManager } from "@/components/panels/StorageManager";
+import { AssetStorageCard } from "@/components/panels/AssetStorageCard";
 import { usePreferences } from "@/stores/preview";
 import { UpdaterCard } from "@/components/panels/UpdaterCard";
 import { Button } from "@/components/ui/button";
@@ -46,7 +47,7 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; description: string; ico
 const sections = [
   { id: "models", label: "模型与 API", description: "连接生成服务，同步模型，并为画布配置文本、图片、视频和音频的默认模型。", icon: KeyRound },
   { id: "appearance", label: "外观偏好", description: "选择适合创作的界面主题，调整预览、快捷键和任务提醒。", icon: Sun },
-  { id: "storage", label: "本地存储与诊断", description: "管理工作空间、素材和缓存，检查桌面端的运行状态。", icon: Database },
+  { id: "storage", label: "素材库与存储", description: "配置全局云端素材库，管理本地素材和缓存，并检查桌面端运行状态。", icon: Database },
 ] as const;
 
 export function SettingsPage({ systemInfo, loading, error, onRefresh }: SettingsPageProps) {
@@ -182,6 +183,7 @@ export function SettingsPage({ systemInfo, loading, error, onRefresh }: Settings
         </div>}
 
         {section === "storage" && <div className="flex flex-col gap-4">
+        <AssetStorageCard />
         {error && (
           <div className="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
             获取桌面端系统信息失败：{error}

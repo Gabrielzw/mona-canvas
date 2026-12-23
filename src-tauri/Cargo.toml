@@ -1,6 +1,6 @@
 [package]
 name = "mona-canvas"
-version = "0.2.4"
+version = "0.2.5"
 description = "Mona Canvas — Local-First AI video creation infinite canvas"
 authors = ["Mona Canvas"]
 edition = "2021"

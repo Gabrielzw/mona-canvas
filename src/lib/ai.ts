@@ -61,12 +61,21 @@ export interface ProviderSettings {
   statusField: string;
   resultField: string;
 }
+export interface AssetStorageSettings {
+  endpoint: string;
+  bucket: string;
+  region: string;
+  urlTtlMinutes: number;
+}
+export interface AssetStorageInfo {
+  settings: AssetStorageSettings;
+  hasCredentials: boolean;
+}
 
 export interface ProviderInfo {
   settings: ProviderSettings;
   hasKey: boolean;
   hasChatKey: boolean;
-  hasR2Credentials: boolean;
 }
 
 export const statusLabels = {
@@ -135,6 +144,9 @@ export const ai = {
   review: (projectId: string) => invoke<Review>("review_workflow", { projectId }),
   lock: (projectId: string, id: string, locked: boolean) => invoke<void>("lock_output", { projectId, id, locked }),
   providers: () => invoke<ProviderInfo[]>("list_providers"),
+  assetStorage: () => invoke<AssetStorageInfo>("get_asset_storage"),
+  saveAssetStorage: (settings: AssetStorageSettings, accessKeyId: string | null, secretAccessKey: string | null) =>
+    invoke<AssetStorageInfo>("save_asset_storage", { settings, accessKeyId, secretAccessKey }),
   compare: (projectId:string,nodeId:string,choices:[string,string][])=>invoke<number>("compare_models",{projectId,nodeId,choices}),
   paused: (projectId: string) => invoke<boolean>("queue_paused", { projectId }),
   pause: (projectId: string, paused: boolean) => invoke<void>("set_queue_paused", { projectId, paused }),
@@ -144,9 +156,8 @@ export const ai = {
   group: (projectId: string, members: string[], skipCompleted: boolean, revision: string) =>
     invoke<number>("run_group",{projectId,members,skipCompleted,revision}),
   settings: () => invoke<ProviderInfo>("get_provider"),
-  save: (settings: ProviderSettings, key: string | null, chatKey: string | null,
-    r2AccessKeyId: string | null = null, r2SecretAccessKey: string | null = null) =>
-    invoke<ProviderInfo>("save_provider", { settings, key, chatKey, r2AccessKeyId, r2SecretAccessKey }),
+  save: (settings: ProviderSettings, key: string | null, chatKey: string | null) =>
+    invoke<ProviderInfo>("save_provider", { settings, key, chatKey }),
   test: (settings: ProviderSettings, key: string | null, chat: boolean) =>
     invoke<ModelProbe>("test_provider", { settings, key, chat }),
   tasks: (projectId: string, batchId?: string) => invoke<Task[]>("list_tasks", { projectId, batchId }),

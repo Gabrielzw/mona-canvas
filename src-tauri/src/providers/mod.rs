@@ -9,7 +9,7 @@ use base64::prelude::*;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use settings::{valid_origin, R2Credentials, Settings};
+use settings::{valid_origin, AssetStorageSettings, R2Credentials, Settings};
 use std::{path::Path, time::Duration};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -175,13 +175,13 @@ fn contains_key(value: &Value, key: &str) -> bool {
 
 impl Provider {
     pub fn new(settings: Settings, key: String) -> AppResult<Self> {
-        Self::new_with_r2(settings, key, None)
+        Self::new_with_storage(settings, key, None)
     }
 
-    pub fn new_with_r2(
+    pub fn new_with_storage(
         settings: Settings,
         key: String,
-        r2_credentials: Option<R2Credentials>,
+        storage: Option<(AssetStorageSettings, R2Credentials)>,
     ) -> AppResult<Self> {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(15))
@@ -189,8 +189,8 @@ impl Provider {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(network)?;
-        let r2 = r2_credentials
-            .map(|credentials| r2::R2Storage::new(&settings, credentials))
+        let r2 = storage
+            .map(|(settings, credentials)| r2::R2Storage::new(&settings, credentials))
             .transpose()?;
         Ok(Self {
             charge: Default::default(),
@@ -440,12 +440,7 @@ impl Provider {
         kind: Kind,
         media: MediaKind,
     ) -> AppResult<String> {
-        let use_r2 = self.adapter() == "aihuw" && kind == Kind::Video;
-        if use_r2 && self.r2.is_none() {
-            return Err(AppError::Ai(
-                "AIHUW 视频参考素材需要可公开读取的 HTTPS 地址。请先配置 Cloudflare R2 端点、桶名和 Access Key 凭据。".into(),
-            ));
-        }
+        let use_r2 = self.r2.is_some();
         let upload = kind != Kind::Llm && self.settings.jik;
         let limit = if upload {
             60
@@ -479,13 +474,11 @@ impl Provider {
             (MediaKind::Video, _) => return Err(AppError::Ai("请使用 MP4 或 MOV 参考视频".into())),
             _ => return Err(AppError::Ai("参考音频格式无效".into())),
         };
+        if use_r2 {
+            let storage = self.r2.as_ref().expect("checked above");
+            return storage.upload(bytes, mime).await;
+        }
         if !upload {
-            if use_r2 {
-                let storage = self.r2.as_ref().ok_or_else(|| {
-                    AppError::Ai("AIHUW 视频参考素材需要配置 Cloudflare R2".into())
-                })?;
-                return storage.upload(bytes, mime).await;
-            }
             return Ok(format!(
                 "data:{mime};base64,{}",
                 BASE64_STANDARD.encode(bytes)
@@ -1252,25 +1245,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn aihuw_local_video_reference_is_rejected_before_file_read_or_submission() {
+    async fn local_video_reference_uses_generic_inline_fallback_without_object_storage() {
         let provider = Provider::new(
             Settings {
-                adapter: "aihuw".into(),
+                adapter: "openai-compatible".into(),
                 jik: false,
                 ..Settings::default()
             },
             "test-key".into(),
         )
         .unwrap();
-        let error = provider
-            .prepare_media(
-                Path::new("file-that-must-not-be-read.mp4"),
-                Kind::Video,
-                MediaKind::Video,
-            )
+        let path =
+            std::env::temp_dir().join(format!("mona-storage-test-{}.mp4", uuid::Uuid::new_v4()));
+        tokio::fs::write(&path, b"fake-video").await.unwrap();
+        let reference = provider
+            .prepare_media(&path, Kind::Video, MediaKind::Video)
             .await
-            .unwrap_err();
-        assert!(error.to_string().contains("Cloudflare R2"));
+            .unwrap();
+        let _ = tokio::fs::remove_file(path).await;
+        assert!(reference.starts_with("data:video/mp4;base64,"));
     }
 
     #[test]

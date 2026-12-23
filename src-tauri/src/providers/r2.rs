@@ -1,4 +1,4 @@
-use super::settings::{R2Credentials, Settings};
+use super::settings::{AssetStorageSettings, R2Credentials};
 use crate::config::{AppError, AppResult};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
@@ -22,11 +22,14 @@ pub(crate) struct R2Storage {
 }
 
 impl R2Storage {
-    pub(crate) fn new(settings: &Settings, credentials: R2Credentials) -> AppResult<Self> {
-        if settings.r2_endpoint.is_empty() || settings.r2_bucket.is_empty() {
+    pub(crate) fn new(
+        settings: &AssetStorageSettings,
+        credentials: R2Credentials,
+    ) -> AppResult<Self> {
+        if settings.endpoint.is_empty() || settings.bucket.is_empty() {
             return Err(AppError::Ai("请先配置 Cloudflare R2 端点和存储桶".into()));
         }
-        let endpoint = Url::parse(&settings.r2_endpoint)
+        let endpoint = Url::parse(&settings.endpoint)
             .map_err(|_| AppError::Ai("R2 S3 API 端点无效".into()))?;
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(15))
@@ -37,11 +40,11 @@ impl R2Storage {
         Ok(Self {
             client,
             endpoint,
-            bucket: settings.r2_bucket.clone(),
-            region: settings.r2_region.clone(),
+            bucket: settings.bucket.clone(),
+            region: settings.region.clone(),
             access_key_id: credentials.access_key_id,
             secret_access_key: credentials.secret_access_key,
-            ttl: Duration::from_secs(u64::from(settings.r2_url_ttl_minutes) * 60),
+            ttl: Duration::from_secs(u64::from(settings.url_ttl_minutes) * 60),
             temporary_keys: Mutex::new(Vec::new()),
         })
     }
@@ -479,12 +482,11 @@ mod tests {
         });
 
         let storage = R2Storage::new(
-            &Settings {
-                r2_endpoint: endpoint,
-                r2_bucket: "mona-test".into(),
-                r2_region: "auto".into(),
-                r2_url_ttl_minutes: 60,
-                ..Settings::default()
+            &AssetStorageSettings {
+                endpoint,
+                bucket: "mona-test".into(),
+                region: "auto".into(),
+                url_ttl_minutes: 60,
             },
             R2Credentials {
                 access_key_id: "test-access-id".into(),

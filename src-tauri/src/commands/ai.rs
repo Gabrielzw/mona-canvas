@@ -5,7 +5,7 @@ use crate::{
         Queue,
     },
     providers::{
-        settings::{PublicSettings, Settings},
+        settings::{AssetStorageSettings, PublicAssetStorage, PublicSettings, Settings},
         ChatProvider, Kind, Probe, Provider, Reply, Request,
     },
     AppState,
@@ -60,16 +60,25 @@ pub fn save_provider(
     settings: Settings,
     key: Option<String>,
     chat_key: Option<String>,
-    r2_access_key_id: Option<String>,
-    r2_secret_access_key: Option<String>,
 ) -> AppResult<PublicSettings> {
-    state.db.save_provider_with_r2(
-        settings,
-        key,
-        chat_key,
-        r2_access_key_id,
-        r2_secret_access_key,
-    )
+    state.db.save_provider(settings, key, chat_key)
+}
+
+#[tauri::command]
+pub fn get_asset_storage(state: State<'_, AppState>) -> AppResult<PublicAssetStorage> {
+    state.db.asset_storage()
+}
+
+#[tauri::command]
+pub fn save_asset_storage(
+    state: State<'_, AppState>,
+    settings: AssetStorageSettings,
+    access_key_id: Option<String>,
+    secret_access_key: Option<String>,
+) -> AppResult<PublicAssetStorage> {
+    state
+        .db
+        .save_asset_storage(settings, access_key_id, secret_access_key)
 }
 
 #[tauri::command]

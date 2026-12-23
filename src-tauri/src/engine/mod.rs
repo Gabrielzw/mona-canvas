@@ -391,12 +391,25 @@ impl Queue {
         }
         let saved = self.db.site(&job.settings.id)?;
         let key = saved.key(job.kind == Kind::Llm, job.url(), None)?;
-        let r2_credentials = if job.kind == Kind::Video && job.settings.adapter == "aihuw" {
-            saved.r2_credentials()?
+        let needs_storage = t.external.is_none()
+            && (job.reference.is_some()
+                || job.first.is_some()
+                || job.last.is_some()
+                || !job.references.is_empty());
+        let storage = if needs_storage {
+            let storage_info = self.db.asset_storage()?;
+            if storage_info.settings.endpoint.is_empty() {
+                None
+            } else {
+                let credentials = self.db.asset_storage_credentials()?.ok_or_else(|| {
+                    AppError::Ai("素材库已填写 R2 端点，但 Access Key 凭据未完整保存".into())
+                })?;
+                Some((storage_info.settings, credentials))
+            }
         } else {
             None
         };
-        let provider = Provider::new_with_r2(job.settings.clone(), key, r2_credentials)?;
+        let provider = Provider::new_with_storage(job.settings.clone(), key, storage)?;
         let result = self.process(t, job, &provider).await;
         provider.cleanup_uploads().await;
         result
